@@ -1,0 +1,17 @@
+Forward the DisplayLink vendor descriptor (type 0x5F) to FunctionFS.
+
+Windows' DisplayLink driver reads this descriptor with a standard
+GET_DESCRIPTOR request, which composite.c would otherwise stall.
+FunctionFS only accepts it when FUNCTIONFS_ALL_CTRL_RECIP is set.
+
+--- a/drivers/usb/gadget/composite.c
++++ b/drivers/usb/gadget/composite.c
+@@ -1668,6 +1668,8 @@
+ 			goto unknown;
+ 		switch (w_value >> 8) {
+ 
++		case 0x5f:	/* DisplayLink vendor descriptor */
++			goto unknown;
+ 		case USB_DT_DEVICE:
+ 			cdev->desc.bNumConfigurations =
+ 				count_configs(cdev, USB_DT_DEVICE);

@@ -134,6 +134,7 @@ sudo ./scripts/teardown_dummy_gadget.sh
   - **GUD mode** requires **zero kernel patches** and works even in a composite USB config alongside ADB.
   - **DL-165 mode** also requires zero kernel patches when `FUNCTIONFS_ALL_CTRL_RECIP` is supported — just ensure `ffs.dl165` is bound so the Bulk OUT endpoint is assigned `EP 1 OUT`.
 - **Legacy kernels (`3.18` / `4.4` using `android_usb`):** Apply the equivalent EP0 forwarding patch from [kernel-suez/0001-usb-gadget-dl165-ep0-forwarding.patch](kernel-suez/0001-usb-gadget-dl165-ep0-forwarding.patch) for DL-165 mode (and check your UDC driver for deferred EP0 OUT / 16-bit QMU DMA limits).
+- **Fire HD 8 2016 (`giza`, `4.9.337`, ConfigFS; not yet tested on hardware):** Apply [kernel-giza/0001-usb-gadget-displaylink-descriptor.patch](kernel-giza/0001-usb-gadget-displaylink-descriptor.patch) so `composite.c` forwards the DisplayLink `0x5F` descriptor to FunctionFS. No EP0 patch should be needed.
 
 ## Development Milestones
 - **Phase 0 (Portable Containers):** Done (`dl165-core`, `dl165-android`, and `dl165-kernel` with Linaro GCC 6.3.1).
@@ -166,3 +167,4 @@ sudo ./scripts/teardown_dummy_gadget.sh
 - [REFACTORING_REPORT.md](REFACTORING_REPORT.md) — Summary of the modularization refactor across `core/`, `daemon/`, JNI, and Android UI.
 - [Dockerfile](Dockerfile) — Portable multi-stage OCI build/test environment (`core-dev`, `android-dev`, `android-build`, `kernel-dev`) compatible with **Podman** and **Docker**.
 - [kernel-suez/0001-usb-gadget-dl165-ep0-forwarding.patch](kernel-suez/0001-usb-gadget-dl165-ep0-forwarding.patch) — Minimal 3-file patch for legacy `suez` `3.18.140+` kernels.
+- [kernel-giza/0001-usb-gadget-displaylink-descriptor.patch](kernel-giza/0001-usb-gadget-displaylink-descriptor.patch) — One-hunk patch for `giza` `4.9.337` kernels.
