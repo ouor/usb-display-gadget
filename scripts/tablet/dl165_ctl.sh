@@ -183,6 +183,9 @@ start_gadget_configfs() {
         fi
     done
 
+    # MS OS descriptors (b_vendor_code 0x01) would shadow GUD request 0x01.
+    echo 0 > "${GADGET_DIR}/os_desc/use" 2>/dev/null || true
+
     mkdir -p "${GADGET_DIR}/functions/ffs.dl165"
     ln -sf "${GADGET_DIR}/functions/ffs.dl165" "${CFG_DIR}/f1"
 
