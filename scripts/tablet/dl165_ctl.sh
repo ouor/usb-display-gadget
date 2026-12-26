@@ -116,6 +116,23 @@ stop_usb_adb_if_no_wifi() {
     fi
 }
 
+# While sys.usb.config=adb, init re-links ffs.adb and rebinds the UDC as soon as
+# adbd reopens its endpoints, racing with our gadget setup. Always park init at
+# "none" (which stops adbd), then bring adbd back for wireless debugging only.
+park_init_usb_configfs() {
+    setprop sys.usb.config none
+    N=0
+    while [ "$(getprop init.svc.adbd)" = "running" ] && [ "${N}" -lt 20 ]; do
+        sleep 0.1
+        N=$((N + 1))
+    done
+    sleep 0.3
+    TCP_PORT="$(getprop service.adb.tcp.port 2>/dev/null || true)"
+    if [ -n "${TCP_PORT}" ] && [ "${TCP_PORT}" != "-1" ] && [ "${TCP_PORT}" != "0" ]; then
+        start adbd || true
+    fi
+}
+
 save_orig_vid_pid_configfs() {
     CUR_VID="$(strip_0x "$(cat "${GADGET_DIR}/idVendor" 2>/dev/null || true)" | tr 'A-F' 'a-f')"
     CUR_PID="$(strip_0x "$(cat "${GADGET_DIR}/idProduct" 2>/dev/null || true)" | tr 'A-F' 'a-f')"
@@ -171,7 +188,7 @@ start_gadget_configfs() {
 
     save_orig_vid_pid_configfs
     killall dl165d >/dev/null 2>&1 || true
-    stop_usb_adb_if_no_wifi
+    park_init_usb_configfs
 
     echo "" > "${GADGET_DIR}/UDC" 2>/dev/null || true
     sleep 0.25
@@ -187,7 +204,8 @@ start_gadget_configfs() {
     echo 0 > "${GADGET_DIR}/os_desc/use" 2>/dev/null || true
 
     mkdir -p "${GADGET_DIR}/functions/ffs.dl165"
-    ln -sf "${GADGET_DIR}/functions/ffs.dl165" "${CFG_DIR}/f1"
+    # Not "ln -sf": toybox links a temp name and renames it, which configfs rejects.
+    ln -s "${GADGET_DIR}/functions/ffs.dl165" "${CFG_DIR}/f1"
 
     mkdir -p "${FFS_DIR}"
     if ! mountpoint -q "${FFS_DIR}" 2>/dev/null; then
