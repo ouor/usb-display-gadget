@@ -349,6 +349,9 @@ stop_restore_adb_android_usb() {
     echo "0288" > "${ANDROID_USB}/idProduct"
     setprop sys.usb.config none
     sleep 0.25
+    # The async I/O newer adbd versions try first hangs on these kernels: USB ADB
+    # stays "offline" until a replug makes adbd fall back to blocking I/O.
+    setprop persist.adb.nonblocking_ffs 0
     if ! mountpoint -q "${ADB_FFS_DIR}" 2>/dev/null; then
         mount -t functionfs -o uid=2000,gid=2000 adb "${ADB_FFS_DIR}"
     fi
