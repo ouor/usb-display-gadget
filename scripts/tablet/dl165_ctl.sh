@@ -27,6 +27,7 @@ else
 fi
 
 FFS_DIR="/dev/usb-ffs/dl165"
+ADB_FFS_DIR="/dev/usb-ffs/adb"
 LOG="/data/local/tmp/dl165d.log"
 ORIENT_FILE="/data/local/tmp/dl165_orient"
 RUN_ORIENT_FILE="/data/local/tmp/dl165_running_orient"
@@ -111,18 +112,10 @@ current_usb_mode() {
     fi
 }
 
-stop_usb_adb_if_no_wifi() {
-    TCP_PORT="$(getprop service.adb.tcp.port 2>/dev/null || true)"
-    if [ -z "${TCP_PORT}" ] || [ "${TCP_PORT}" = "-1" ]; then
-        setprop sys.usb.config none
-        sleep 0.3
-    fi
-}
-
-# While sys.usb.config=adb, init re-links ffs.adb and rebinds the UDC as soon as
-# adbd reopens its endpoints, racing with our gadget setup. Always park init at
-# "none" (which stops adbd), then bring adbd back for wireless debugging only.
-park_init_usb_configfs() {
+# While sys.usb.config=adb, init re-enables the ADB gadget as soon as adbd reopens
+# its endpoints, racing with our gadget setup. Always park init at "none" (which
+# stops adbd), then bring adbd back for wireless debugging only.
+park_init_usb() {
     setprop sys.usb.config none
     N=0
     while [ "$(getprop init.svc.adbd)" = "running" ] && [ "${N}" -lt 20 ]; do
@@ -130,6 +123,11 @@ park_init_usb_configfs() {
         N=$((N + 1))
     done
     sleep 0.3
+    # android_usb has one FunctionFS slot and the last instance to open takes it.
+    # Without this mount adbd leaves USB alone.
+    if [ "${USB_BACKEND}" = "android_usb" ]; then
+        umount "${ADB_FFS_DIR}" 2>/dev/null || true
+    fi
     TCP_PORT="$(getprop service.adb.tcp.port 2>/dev/null || true)"
     if [ -n "${TCP_PORT}" ] && [ "${TCP_PORT}" != "-1" ] && [ "${TCP_PORT}" != "0" ]; then
         start adbd || true
@@ -240,7 +238,7 @@ start_gadget_configfs() {
 
     save_orig_vid_pid_configfs
     stop_daemon
-    park_init_usb_configfs
+    park_init_usb
 
     echo "" > "${GADGET_DIR}/UDC" 2>/dev/null || true
     sleep 0.25
@@ -304,7 +302,10 @@ start_gadget_android_usb() {
     compute_dims
 
     stop_daemon
-    stop_usb_adb_if_no_wifi
+    # Already parked when only the size changes; parking again would drop wireless ADB.
+    if [ "$(getprop sys.usb.config)" != "none" ] || mountpoint -q "${ADB_FFS_DIR}" 2>/dev/null; then
+        park_init_usb
+    fi
 
     echo 0 > "${ANDROID_USB}/enable"
     sleep 0.25
@@ -348,6 +349,9 @@ stop_restore_adb_android_usb() {
     echo "0288" > "${ANDROID_USB}/idProduct"
     setprop sys.usb.config none
     sleep 0.25
+    if ! mountpoint -q "${ADB_FFS_DIR}" 2>/dev/null; then
+        mount -t functionfs -o uid=2000,gid=2000 adb "${ADB_FFS_DIR}"
+    fi
     setprop sys.usb.config adb
 }
 
