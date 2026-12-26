@@ -92,6 +92,10 @@ void dl165_fb_copy_pixels(dl165_fb_t *fb, uint32_t dst_byte_addr,
                           uint32_t src_byte_addr, uint32_t count);
 
 /* Clear the dirty rectangle after a viewer has consumed it. */
+/* Write `count` consecutive pixels starting at pixel `x` of row `y` (caller keeps them in range). */
+void dl165_fb_write_row(dl165_fb_t *fb, uint32_t x, uint32_t y,
+                        const uint16_t *src, uint32_t count);
+
 void dl165_fb_reset_dirty(dl165_fb_t *fb);
 
 #endif /* DL165_FRAMEBUFFER_H */

@@ -59,20 +59,89 @@ static void flush_vram_to_fb(dl165_proto_t *proto)
     proto->last_flipped_base16 = proto->base16_addr;
 }
 
+/*
+ * Copy pixels into the framebuffer where they fall inside the visible window.
+ * Splits the run at row ends so address arithmetic happens once per row.
+ */
+static void write_front_pixels(dl165_proto_t *proto, uint32_t dev_addr,
+                               const uint16_t *src, uint32_t count)
+{
+    dl165_fb_t *fb = proto->fb;
+    if (!fb || !fb->pixels || fb->width == 0U) {
+        return;
+    }
+
+    const uint32_t row_bytes = fb->width * 2U;
+    const uint32_t stride = (proto->stride16_bytes > 0U) ? proto->stride16_bytes : row_bytes;
+    if (((dev_addr - proto->base16_addr) & 1U) != 0U || (stride & 1U) != 0U ||
+        stride < row_bytes || (size_t)fb->width * (size_t)fb->height > fb->pixel_cap) {
+        /* Layouts no known host uses: place pixels one at a time. */
+        for (uint32_t i = 0U; i < count; i++) {
+            uint32_t a = dev_addr + i * 2U;
+            if (dl165_addr_in_front_window(proto, a)) {
+                dl165_fb_put_pixel_at_byte_addr(fb, dl165_fb_offset(proto, a), src[i]);
+            }
+        }
+        return;
+    }
+
+    if (dev_addr < proto->base16_addr) {
+        uint32_t before = (proto->base16_addr - dev_addr) / 2U;
+        if (before >= count) {
+            return;
+        }
+        src += before;
+        count -= before;
+        dev_addr = proto->base16_addr;
+    }
+
+    uint32_t rel = dev_addr - proto->base16_addr;
+    uint32_t y = rel / stride;
+    uint32_t x = (rel % stride) / 2U;
+    while (count > 0U && y < fb->height) {
+        uint32_t in_row = stride / 2U - x;
+        uint32_t n = (count < in_row) ? count : in_row;
+        if (x < fb->width) {
+            uint32_t visible = fb->width - x;
+            dl165_fb_write_row(fb, x, y, src, (n < visible) ? n : visible);
+        }
+        src += n;
+        count -= n;
+        x = 0U;
+        y++;
+    }
+}
+
+void dl165_vram_write_pixels(dl165_proto_t *proto, uint32_t dev_addr,
+                             const uint16_t *src, uint32_t count)
+{
+    if (proto->vram && dev_addr <= DL165_VRAM_SIZE - 2U) {
+        uint32_t room = (DL165_VRAM_SIZE - dev_addr) / 2U;
+        uint32_t n = (count < room) ? count : room;
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+        memcpy(&proto->vram[dev_addr], src, (size_t)n * sizeof(uint16_t));
+#else
+        for (uint32_t i = 0U; i < n; i++) {
+            proto->vram[dev_addr + i * 2U]      = (uint8_t)(src[i] & 0xFFU);
+            proto->vram[dev_addr + i * 2U + 1U] = (uint8_t)(src[i] >> 8);
+        }
+#endif
+    }
+    write_front_pixels(proto, dev_addr, src, count);
+}
+
 void dl165_vram_fill_pixels(dl165_proto_t *proto, uint32_t dev_addr,
                             uint16_t rgb565, uint32_t count)
 {
-    uint8_t lo = (uint8_t)(rgb565 & 0xFFU);
-    uint8_t hi = (uint8_t)((rgb565 >> 8) & 0xFFU);
-    for (uint32_t i = 0U; i < count; i++) {
-        uint32_t a = dev_addr + i * 2U;
-        if (proto->vram && a <= DL165_VRAM_SIZE - 2U) {
-            proto->vram[a]      = lo;
-            proto->vram[a + 1U] = hi;
-        }
-        if (dl165_addr_in_front_window(proto, a)) {
-            dl165_fb_put_pixel_at_byte_addr(proto->fb, dl165_fb_offset(proto, a), rgb565);
-        }
+    uint16_t run[DL165_SPAN_MAX];
+    for (uint32_t i = 0U; i < count && i < DL165_SPAN_MAX; i++) {
+        run[i] = rgb565;
+    }
+    while (count > 0U) {
+        uint32_t n = (count < DL165_SPAN_MAX) ? count : DL165_SPAN_MAX;
+        dl165_vram_write_pixels(proto, dev_addr, run, n);
+        dev_addr += n * 2U;
+        count -= n;
     }
 }
 
@@ -83,17 +152,18 @@ void dl165_vram_copy_pixels(dl165_proto_t *proto, uint32_t dst_addr,
     if (proto->vram && bytes > 0ULL &&
         (uint64_t)dst_addr + bytes <= (uint64_t)DL165_VRAM_SIZE &&
         (uint64_t)src_addr + bytes <= (uint64_t)DL165_VRAM_SIZE) {
-        memmove(&proto->vram[dst_addr], &proto->vram[src_addr], (size_t)bytes);
-        /* Mirror into active front buffer when destination overlaps the visible screen. */
-        if (proto->fb) {
-            for (uint32_t i = 0U; i < count; i++) {
-                uint32_t a = dst_addr + i * 2U;
-                if (dl165_addr_in_front_window(proto, a)) {
-                    uint16_t px = (uint16_t)((uint16_t)proto->vram[a] |
-                                             ((uint16_t)proto->vram[a + 1U] << 8));
-                    dl165_fb_put_pixel_at_byte_addr(proto->fb, dl165_fb_offset(proto, a), px);
-                }
+        /* Buffer first: source and destination may overlap. */
+        while (count > 0U) {
+            uint16_t run[DL165_SPAN_MAX];
+            uint32_t n = (count < DL165_SPAN_MAX) ? count : DL165_SPAN_MAX;
+            for (uint32_t i = 0U; i < n; i++) {
+                const uint8_t *p = &proto->vram[src_addr + i * 2U];
+                run[i] = (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
             }
+            dl165_vram_write_pixels(proto, dst_addr, run, n);
+            dst_addr += n * 2U;
+            src_addr += n * 2U;
+            count -= n;
         }
     } else if (proto->fb) {
         dl165_fb_copy_pixels(proto->fb,
@@ -216,4 +286,7 @@ void dl165_proto_destroy(dl165_proto_t *proto)
     }
     free(proto->vram);
     proto->vram = NULL;
+    free(proto->huff_lut);
+    proto->huff_lut = NULL;
+    proto->huff_lut_valid = false;
 }

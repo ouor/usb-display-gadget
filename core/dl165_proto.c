@@ -161,6 +161,7 @@ static void feed_byte(dl165_proto_t *proto, uint8_t b)
         break;
 
     case PARSE_REG_VAL:
+        dl165_span_flush(proto);
         dl165_apply_register_write(proto, proto->cur_reg, b);
         proto->state = PARSE_WAIT_PREFIX;
         break;
@@ -193,7 +194,7 @@ static void feed_byte(dl165_proto_t *proto, uint8_t b)
 
     case PARSE_RAW16_LO: {
         uint16_t px = (uint16_t)(((uint16_t)proto->pixel_hi << 8) | b);
-        dl165_vram_put_pixel(proto, proto->cur_addr, px);
+        dl165_span_put(proto, proto->cur_addr, px);
         proto->cur_addr += 2U;
         proto->total_pixels_written++;
         proto->pixels_left--;
@@ -218,6 +219,7 @@ static void feed_byte(dl165_proto_t *proto, uint8_t b)
         if (n > proto->pixels_left) {
             n = proto->pixels_left;
         }
+        dl165_span_flush(proto);
         dl165_vram_fill_pixels(proto, proto->cur_addr, px, n);
         proto->cur_addr += n * 2U;
         proto->total_pixels_written += n;
@@ -239,6 +241,7 @@ static void feed_byte(dl165_proto_t *proto, uint8_t b)
 
     case PARSE_COPY16_SRC0:
         proto->src_addr |= (uint32_t)b;
+        dl165_span_flush(proto);
         dl165_vram_copy_pixels(proto, proto->cur_addr, proto->src_addr, proto->pixels_left);
         proto->total_pixels_written += proto->pixels_left;
         proto->pixels_left = 0U;
@@ -269,7 +272,7 @@ static void feed_byte(dl165_proto_t *proto, uint8_t b)
 
     case PARSE_RLX16_RAW_LO: {
         uint16_t px = (uint16_t)(((uint16_t)proto->pixel_hi << 8) | b);
-        dl165_vram_put_pixel(proto, proto->cur_addr, px);
+        dl165_span_put(proto, proto->cur_addr, px);
         proto->last_pixel = px;
         proto->cur_addr += 2U;
         proto->total_pixels_written++;
@@ -291,6 +294,7 @@ static void feed_byte(dl165_proto_t *proto, uint8_t b)
         if (rep > proto->pixels_left) {
             rep = proto->pixels_left;
         }
+        dl165_span_flush(proto);
         dl165_vram_fill_pixels(proto, proto->cur_addr, proto->last_pixel, rep);
         proto->cur_addr += rep * 2U;
         proto->total_pixels_written += rep;
@@ -370,7 +374,7 @@ static void feed_byte(dl165_proto_t *proto, uint8_t b)
         break;
 
     case PARSE_COMP16_BITS:
-        dl165_huff_feed_comp16_byte(proto, b);
+        (void)dl165_huff_feed_comp16(proto, &b, 1U);
         break;
 
     case PARSE_HUFF_HEADER:
@@ -395,7 +399,13 @@ static void feed_byte(dl165_proto_t *proto, uint8_t b)
 void dl165_proto_feed_bulk(dl165_proto_t *proto, const uint8_t *data, size_t len)
 {
     proto->total_bulk_bytes += len;
-    for (size_t i = 0; i < len; i++) {
-        feed_byte(proto, data[i]);
+    size_t i = 0U;
+    while (i < len) {
+        if (proto->state == PARSE_COMP16_BITS) {
+            i += dl165_huff_feed_comp16(proto, &data[i], len - i);
+        } else {
+            feed_byte(proto, data[i++]);
+        }
     }
+    dl165_span_flush(proto);
 }

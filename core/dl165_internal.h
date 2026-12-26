@@ -47,18 +47,32 @@ static inline bool dl165_addr_in_front_window(const dl165_proto_t *proto, uint32
     return (uint64_t)(dev_addr - proto->base16_addr) < win_bytes;
 }
 
-static inline void dl165_vram_put_pixel(dl165_proto_t *proto, uint32_t dev_addr, uint16_t rgb565)
+/* Implemented in core/dl165_vram.c */
+void dl165_vram_write_pixels(dl165_proto_t *proto, uint32_t dev_addr,
+                             const uint16_t *src, uint32_t count);
+
+/* Store the pixels collected by dl165_span_put(). Call before anything that reads VRAM. */
+static inline void dl165_span_flush(dl165_proto_t *proto)
 {
-    if (proto->vram && dev_addr <= DL165_VRAM_SIZE - 2U) {
-        proto->vram[dev_addr]      = (uint8_t)(rgb565 & 0xFFU);
-        proto->vram[dev_addr + 1U] = (uint8_t)((rgb565 >> 8) & 0xFFU);
-    }
-    if (dl165_addr_in_front_window(proto, dev_addr)) {
-        dl165_fb_put_pixel_at_byte_addr(proto->fb, dl165_fb_offset(proto, dev_addr), rgb565);
+    if (proto->span_count > 0U) {
+        dl165_vram_write_pixels(proto, proto->span_addr, proto->span, proto->span_count);
+        proto->span_count = 0U;
     }
 }
 
-/* Implemented in core/dl165_vram.c */
+/* Queue one pixel; consecutive pixels are stored together, one row at a time. */
+static inline void dl165_span_put(dl165_proto_t *proto, uint32_t dev_addr, uint16_t rgb565)
+{
+    if (proto->span_count == DL165_SPAN_MAX ||
+        (proto->span_count > 0U && dev_addr != proto->span_addr + proto->span_count * 2U)) {
+        dl165_span_flush(proto);
+    }
+    if (proto->span_count == 0U) {
+        proto->span_addr = dev_addr;
+    }
+    proto->span[proto->span_count++] = rgb565;
+}
+
 void dl165_vram_fill_pixels(dl165_proto_t *proto, uint32_t dev_addr,
                             uint16_t rgb565, uint32_t count);
 void dl165_vram_copy_pixels(dl165_proto_t *proto, uint32_t dst_addr,
@@ -69,6 +83,6 @@ void dl165_apply_register_write(dl165_proto_t *proto, uint8_t reg, uint8_t val);
 void dl165_huff_feed_header_byte(dl165_proto_t *proto, uint8_t b);
 void dl165_huff_feed_entry_byte(dl165_proto_t *proto, uint8_t b);
 void dl165_huff_feed_comp8_byte(dl165_proto_t *proto, uint8_t b);
-void dl165_huff_feed_comp16_byte(dl165_proto_t *proto, uint8_t b);
+size_t dl165_huff_feed_comp16(dl165_proto_t *proto, const uint8_t *data, size_t len);
 
 #endif /* DL165_INTERNAL_H */

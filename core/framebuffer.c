@@ -92,6 +92,14 @@ void dl165_fb_put_pixel_at_byte_addr(dl165_fb_t *fb, uint32_t byte_addr, uint16_
     mark_dirty_range(fb, idx, 1U);
 }
 
+void dl165_fb_write_row(dl165_fb_t *fb, uint32_t x, uint32_t y,
+                        const uint16_t *src, uint32_t count)
+{
+    uint32_t idx = y * fb->width + x;
+    memcpy(&fb->pixels[idx], src, (size_t)count * sizeof(uint16_t));
+    mark_dirty_range(fb, idx, count);
+}
+
 void dl165_fb_fill_at_byte_addr(dl165_fb_t *fb, uint32_t byte_addr,
                                 uint16_t rgb565, uint32_t count)
 {

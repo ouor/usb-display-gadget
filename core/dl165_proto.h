@@ -163,6 +163,26 @@ typedef struct {
     uint16_t jump;
 } dl165_huff_branch_t;
 
+/*
+ * Decode tables for 0x78. The root table covers the next 10 bits; codes that
+ * are longer continue in an 8-bit table for the node they stopped at.
+ */
+#define DL165_HUFF_ROOT_BITS 10U
+#define DL165_HUFF_NODE_BITS 8U
+typedef struct {
+    /*
+     * Each entry packs the walk over the looked-up bits:
+     *   bits 0-15 sum of the edge deltas, 16-27 node reached (0 = pixel done),
+     *   28-31 number of bits consumed.
+     */
+    uint32_t root[1U << DL165_HUFF_ROOT_BITS];
+    uint32_t node[DL165_HUFF_MAX_ENTRIES][1U << DL165_HUFF_NODE_BITS];
+    bool     node_ready[DL165_HUFF_MAX_ENTRIES]; /* `node` tables are built on first use */
+} dl165_huff_lut_t;
+
+/* One pixel command writes at most 256 pixels. */
+#define DL165_SPAN_MAX 256U
+
 /* Full state of an emulated DisplayLink DL-165 device. */
 typedef struct {
     dl165_fb_t *fb;                        /* Target RGB565 framebuffer */
@@ -185,6 +205,8 @@ typedef struct {
     uint16_t            huff_cur_entry;
     uint8_t             huff_entry_buf[9];
     uint8_t             huff_entry_pos;
+    dl165_huff_lut_t   *huff_lut;          /* Allocated on first use; may be NULL */
+    bool                huff_lut_valid;    /* `huff_lut` matches `huff_table` */
     uint16_t            comp_table_idx;
     uint16_t            comp_accum;
 
@@ -203,6 +225,11 @@ typedef struct {
     uint8_t             huff_hdr[8];       /* 8-byte header for 0xAF 0xE0 table upload */
     uint8_t             huff_hdr_pos;
 
+    /* Decoded pixels not yet stored; always empty when dl165_proto_feed_bulk() returns. */
+    uint32_t            span_addr;
+    uint32_t            span_count;
+    uint16_t            span[DL165_SPAN_MAX];
+
     /* Diagnostic counters (helpful for logging & debugging). */
     uint64_t            total_bulk_bytes;
     uint64_t            total_commands;
@@ -217,7 +244,7 @@ typedef struct {
 void dl165_proto_init(dl165_proto_t *proto, dl165_fb_t *fb,
                       uint16_t pref_width, uint16_t pref_height, uint8_t pref_hz);
 
-/* Release resources owned by `proto` (the 16 MiB virtual VRAM shadow). */
+/* Release resources owned by `proto` (virtual VRAM shadow and decode tables). */
 void dl165_proto_destroy(dl165_proto_t *proto);
 
 /*
