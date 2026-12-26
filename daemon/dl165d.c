@@ -48,6 +48,12 @@ static void on_signal(int sig)
     g_running = 0;
 }
 
+/* Only interrupts a blocking read(); see ffs_join_reader(). */
+static void on_wake_signal(int sig)
+{
+    (void)sig;
+}
+
 /*
  * Demo mode (`--demo`): draws a smooth animated color gradient directly into
  * `/dl165_fb` so you can verify `dl165-preview` (SDL2 over Wayland/X11) even
@@ -100,6 +106,9 @@ static void show_app(void)
     }
     child = fork();
     if (child == 0) {
+        sigset_t none;
+        sigemptyset(&none);
+        sigprocmask(SIG_SETMASK, &none, NULL);
         /* An inherited ep0/ep1 would keep FunctionFS busy after dl165d exits. */
         for (int fd = 3; fd < 256; fd++) {
             close(fd);
@@ -217,7 +226,7 @@ static void run_ep0_event_loop(int ep0_fd, daemon_backend_t *backend)
             const char *ev_name = (ev.type == FUNCTIONFS_UNBIND) ? "UNBIND" :
                                   (ev.type == FUNCTIONFS_DISABLE) ? "DISABLE" : "SUSPEND";
             fprintf(stderr, "[dl165d] USB event: %s — clearing screen\n", ev_name);
-            backend->ops->on_disconnect(backend);
+            backend->ops->on_disconnect(backend, ev.type == FUNCTIONFS_SUSPEND);
             break;
         }
 
@@ -260,6 +269,15 @@ int main(int argc, char **argv)
     sa.sa_handler = on_signal;
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
+    sa.sa_handler = on_wake_signal;
+    sigaction(SIGUSR1, &sa, NULL);
+
+    /* Threads inherit this mask, so only the ep0 loop below gets these signals. */
+    sigset_t stop_signals;
+    sigemptyset(&stop_signals);
+    sigaddset(&stop_signals, SIGINT);
+    sigaddset(&stop_signals, SIGTERM);
+    pthread_sigmask(SIG_BLOCK, &stop_signals, NULL);
 
     dl165_shm_t *shm = daemon_shm_create(opts.width, opts.height);
     if (!shm) {
@@ -339,6 +357,7 @@ int main(int argc, char **argv)
     }
 
     /* 5. Main EP0 event loop: process USB lifecycle & control requests. */
+    pthread_sigmask(SIG_UNBLOCK, &stop_signals, NULL);
     run_ep0_event_loop(ep0_fd, backend);
 
     /* 6. Clean shutdown: wake waiters, unbind UDC, stop EP1 thread, release FDs. */

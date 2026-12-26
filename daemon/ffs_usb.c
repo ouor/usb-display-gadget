@@ -12,6 +12,7 @@
 #include <linux/usb/functionfs.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 /*
@@ -277,6 +278,16 @@ void ffs_reopen_ep1(int *ep1_fd, const char *ep1_path,
     pthread_mutex_lock(fd_lock);
     *ep1_fd = new_fd;
     pthread_mutex_unlock(fd_lock);
+}
+
+void ffs_join_reader(pthread_t tid, const atomic_bool *done)
+{
+    while (!atomic_load(done)) {
+        (void)pthread_kill(tid, SIGUSR1);
+        struct timespec ts = {0, 5 * 1000 * 1000};
+        nanosleep(&ts, NULL);
+    }
+    pthread_join(tid, NULL);
 }
 
 void ffs_unbind_udc(const char *udc_file, const char *udc_name)

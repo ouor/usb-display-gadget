@@ -49,8 +49,11 @@ typedef struct {
     /* Optional hook called on `FUNCTIONFS_RESUME`. */
     void (*on_resume)(daemon_backend_t *self);
 
-    /* Called on `FUNCTIONFS_UNBIND`, `DISABLE`, or `SUSPEND` to clear screen. */
-    void (*on_disconnect)(daemon_backend_t *self);
+    /*
+     * Called on `FUNCTIONFS_UNBIND`, `DISABLE`, or `SUSPEND` to clear screen.
+     * After a suspend the host goes on where it stopped; otherwise it starts over.
+     */
+    void (*on_disconnect)(daemon_backend_t *self, bool suspended);
 
     /* Wake any condition variables before unbinding UDC on shutdown. */
     void (*notify_shutdown)(daemon_backend_t *self);

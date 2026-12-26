@@ -48,6 +48,7 @@ typedef struct {
     int              ep1_fd;
     pthread_t        ep1_tid;
     bool             ep1_started;
+    atomic_bool      ep1_done;
 } gud_backend_t;
 
 static inline bool is_running(const gud_backend_t *be)
@@ -99,6 +100,7 @@ static void *ep1_gud_reader_thread(void *arg)
         fprintf(stderr, "[dl165d] Out of memory allocating GUD buffers\n");
         free(xfer_buf);
         free(lz4_scratch);
+        atomic_store(&be->ep1_done, true);
         return NULL;
     }
 
@@ -275,6 +277,7 @@ static void *ep1_gud_reader_thread(void *arg)
     free(lz4_scratch);
     free(xfer_buf);
     fprintf(stderr, "[dl165d] GUD EP1 bulk reader thread exiting.\n");
+    atomic_store(&be->ep1_done, true);
     return NULL;
 }
 
@@ -392,8 +395,9 @@ static void gud_on_setup(daemon_backend_t *self, const struct usb_ctrlrequest *r
     }
 }
 
-static void gud_on_disconnect(daemon_backend_t *self)
+static void gud_on_disconnect(daemon_backend_t *self, bool suspended)
 {
+    (void)suspended;
     gud_backend_t *be = (gud_backend_t *)self;
     pthread_mutex_lock(&be->lock);
     be->xfer.seq++;
@@ -419,7 +423,6 @@ static void gud_stop_and_destroy(daemon_backend_t *self)
 {
     gud_backend_t *be = (gud_backend_t *)self;
 
-    /* Closing ep1_fd wakes the reader thread cleanly (portable to Android bionic). */
     pthread_mutex_lock(&be->lock);
     int cur_ep1_fd = be->ep1_fd;
     be->ep1_fd = -1;
@@ -428,7 +431,7 @@ static void gud_stop_and_destroy(daemon_backend_t *self)
         close(cur_ep1_fd);
     }
     if (be->ep1_started) {
-        pthread_join(be->ep1_tid, NULL);
+        ffs_join_reader(be->ep1_tid, &be->ep1_done);
     }
 
     fprintf(stderr, "[dl165d] Shutdown complete (GUD). Bulk bytes=%llu rects=%llu lz4_rects=%llu ep0_reqs=%llu\n",

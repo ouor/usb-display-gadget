@@ -13,6 +13,10 @@
 package com.firehd10.dl165;
 
 import android.app.Activity;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
@@ -89,6 +93,20 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
             }
             String cmd = "portrait".equals(target) ? "orient_portrait" : "orient_landscape";
             sendCtlCommand(cmd, false);
+        }
+    };
+
+    /*
+     * Pulling the cable closes the app, and the daemon opens it again on the next
+     * connection. USB power tells that apart from a mode or orientation change,
+     * which only interrupts the data.
+     */
+    private final BroadcastReceiver unplugReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (!"adb".equals(currentMode) && !"no-ctl".equals(currentMode)) {
+                finishAndRemoveTask();
+            }
         }
     };
 
@@ -273,6 +291,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
             enterImmersiveFullscreen();
         });
         enterImmersiveFullscreen();
+        registerReceiver(unplugReceiver, new IntentFilter(Intent.ACTION_POWER_DISCONNECTED));
     }
 
     @Override
@@ -317,6 +336,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
 
     @Override
     protected void onDestroy() {
+        unregisterReceiver(unplugReceiver);
         uiHandler.removeCallbacks(statusPoller);
         uiHandler.removeCallbacks(orientSyncRunnable);
         ctlClient.shutdown();

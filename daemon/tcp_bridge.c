@@ -322,6 +322,16 @@ bool tcp_bridge_accept_dl165(tcp_bridge_t *br, const dl165_proto_t *proto)
     return true;
 }
 
+void tcp_bridge_drop_client(tcp_bridge_t *br)
+{
+    pthread_mutex_lock(&br->lock);
+    if (br->client_fd >= 0) {
+        close(br->client_fd);
+        br->client_fd = -1;
+    }
+    pthread_mutex_unlock(&br->lock);
+}
+
 void tcp_bridge_drop_closed_client(tcp_bridge_t *br)
 {
     pthread_mutex_lock(&br->lock);

@@ -47,6 +47,9 @@ void tcp_bridge_close(tcp_bridge_t *br);
  */
 bool tcp_bridge_accept_dl165(tcp_bridge_t *br, const dl165_proto_t *proto);
 
+/* Disconnects the client; it comes back with a clean decoder. */
+void tcp_bridge_drop_client(tcp_bridge_t *br);
+
 /* Forget a client that closed its end, so the next one can be accepted. */
 void tcp_bridge_drop_closed_client(tcp_bridge_t *br);
 

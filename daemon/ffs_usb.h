@@ -11,6 +11,7 @@
 
 #include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -52,6 +53,13 @@ int ffs_open_and_register(const char *ffs_dir, bool is_gud_mode,
 void ffs_reopen_ep1(int *ep1_fd, const char *ep1_path,
                     pthread_mutex_t *fd_lock,
                     const volatile sig_atomic_t *running);
+
+/*
+ * Joins the EP1 reader. While the cable is out its read() waits for the host,
+ * and neither close() nor unbinding the UDC ends that wait, so SIGUSR1 (which
+ * needs a handler without SA_RESTART) is sent until `*done` is set.
+ */
+void ffs_join_reader(pthread_t tid, const atomic_bool *done);
 
 /* Unbind the gadget from `udc_file` (handles both configfs and android_usb). */
 void ffs_unbind_udc(const char *udc_file, const char *udc_name);

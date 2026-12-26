@@ -174,6 +174,30 @@ get_udc_name() {
     done
 }
 
+# FunctionFS stays busy until the old daemon is gone, so always wait for it.
+stop_daemon() {
+    killall dl165d >/dev/null 2>&1 || true
+    N=0
+    while pidof dl165d >/dev/null 2>&1; do
+        if [ "${N}" -eq 40 ]; then
+            killall -9 dl165d >/dev/null 2>&1 || true
+        elif [ "${N}" -ge 60 ]; then
+            echo "[dl165_ctl] ERROR: dl165d does not stop" >&2
+            exit 1
+        fi
+        sleep 0.05
+        N=$((N + 1))
+    done
+}
+
+check_daemon() {
+    sleep 0.5
+    if ! pidof dl165d >/dev/null 2>&1; then
+        echo "[dl165_ctl] ERROR: dl165d did not start, see ${LOG}" >&2
+        exit 1
+    fi
+}
+
 launch_daemon_configfs() {
     PROTO="$1"
     compute_dims
@@ -194,16 +218,9 @@ launch_daemon_configfs() {
 
 # The gadget itself stays as it is; only the EDID the daemon reports changes.
 relaunch_daemon_configfs() {
-    killall dl165d >/dev/null 2>&1 || true
-    # Unbinding also wakes the daemon if the signal did not reach its ep0 thread.
-    echo "" > "${GADGET_DIR}/UDC" 2>/dev/null || true
-    N=0
-    while pidof dl165d >/dev/null 2>&1 && [ "${N}" -lt 40 ]; do
-        sleep 0.05
-        N=$((N + 1))
-    done
-    killall -9 dl165d >/dev/null 2>&1 || true
+    stop_daemon
     launch_daemon_configfs "$1"
+    check_daemon
 }
 
 start_gadget_configfs() {
@@ -222,7 +239,7 @@ start_gadget_configfs() {
     fi
 
     save_orig_vid_pid_configfs
-    killall dl165d >/dev/null 2>&1 || true
+    stop_daemon
     park_init_usb_configfs
 
     echo "" > "${GADGET_DIR}/UDC" 2>/dev/null || true
@@ -255,12 +272,12 @@ start_gadget_configfs() {
     fi
 
     launch_daemon_configfs "${PROTO}"
-    sleep 0.5
+    check_daemon
 }
 
 stop_restore_adb_configfs() {
     CFG_DIR="$(get_configfs_cfg_dir)"
-    killall dl165d >/dev/null 2>&1 || true
+    stop_daemon
     rm -f "${RUN_ORIENT_FILE}" "${RUN_RES_FILE}"
     sleep 0.25
 
@@ -286,7 +303,7 @@ start_gadget_android_usb() {
     PRODUCT="$5"
     compute_dims
 
-    killall dl165d >/dev/null 2>&1 || true
+    stop_daemon
     stop_usb_adb_if_no_wifi
 
     echo 0 > "${ANDROID_USB}/enable"
@@ -316,11 +333,11 @@ start_gadget_android_usb() {
         </dev/null >"${LOG}" 2>&1 &
     echo "${ORIENT}" > "${RUN_ORIENT_FILE}"
     echo "${RES}" > "${RUN_RES_FILE}"
-    sleep 0.5
+    check_daemon
 }
 
 stop_restore_adb_android_usb() {
-    killall dl165d >/dev/null 2>&1 || true
+    stop_daemon
     rm -f "${RUN_ORIENT_FILE}" "${RUN_RES_FILE}"
     sleep 0.25
     echo 0 > "${ANDROID_USB}/enable"

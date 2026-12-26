@@ -31,6 +31,7 @@ typedef struct {
     int              ep1_fd;
     pthread_t        ep1_tid;
     bool             ep1_started;
+    atomic_bool      ep1_done;
     pthread_t        accept_tid;
     bool             accept_started;
     pthread_mutex_t  stream_lock;   /* Guards `proto`, the flags below and stream order */
@@ -65,6 +66,7 @@ static void *ep1_reader_thread(void *arg)
     uint8_t *buf = malloc(buf_size);
     if (!buf) {
         fprintf(stderr, "[dl165d] Out of memory allocating EP1 buffer\n");
+        atomic_store(&be->ep1_done, true);
         return NULL;
     }
 
@@ -193,6 +195,7 @@ static void *ep1_reader_thread(void *arg)
 
     free(buf);
     fprintf(stderr, "[dl165d] EP1 bulk reader thread exiting.\n");
+    atomic_store(&be->ep1_done, true);
     return NULL;
 }
 
@@ -332,20 +335,24 @@ static void dl165_on_resume(daemon_backend_t *self)
     pthread_mutex_unlock(&be->stream_lock);
 }
 
-/* A newly configured host sends its whole picture again. */
-static void dl165_on_enable(daemon_backend_t *self)
-{
-    ((dl165_backend_t *)self)->vram_stale = false;
-    dl165_on_resume(self);
-}
-
-static void dl165_on_disconnect(daemon_backend_t *self)
+static void dl165_on_disconnect(daemon_backend_t *self, bool suspended)
 {
     dl165_backend_t *be = (dl165_backend_t *)self;
     pthread_mutex_lock(&be->stream_lock);
     be->configured = false;
     daemon_shm_clear_and_blank(be->env.shm, be->env.fb);
     tcp_bridge_send_blank(be->env.bridge, true);
+    if (!suspended) {
+        /*
+         * The stream may have stopped inside a command, and the next host sends
+         * its whole picture again: start over here and in the app.
+         */
+        dl165_proto_destroy(&be->proto);
+        dl165_proto_init(&be->proto, be->env.fb, be->env.width, be->env.height, 60);
+        be->env.fb->blanked = true;
+        be->vram_stale = false;
+        tcp_bridge_drop_client(be->env.bridge);
+    }
     pthread_mutex_unlock(&be->stream_lock);
 }
 
@@ -363,7 +370,6 @@ static void dl165_stop_and_destroy(daemon_backend_t *self)
 {
     dl165_backend_t *be = (dl165_backend_t *)self;
 
-    /* Closing ep1_fd wakes the reader thread cleanly (portable to Android bionic). */
     pthread_mutex_lock(&be->ep1_lock);
     int cur_ep1_fd = be->ep1_fd;
     be->ep1_fd = -1;
@@ -372,7 +378,7 @@ static void dl165_stop_and_destroy(daemon_backend_t *self)
         close(cur_ep1_fd);
     }
     if (be->ep1_started) {
-        pthread_join(be->ep1_tid, NULL);
+        ffs_join_reader(be->ep1_tid, &be->ep1_done);
     }
 
     dl165_proto_destroy(&be->proto);
@@ -389,7 +395,7 @@ static void dl165_stop_and_destroy(daemon_backend_t *self)
 static const daemon_backend_ops_t g_dl165_ops = {
     .start            = dl165_start,
     .on_setup         = dl165_on_setup,
-    .on_enable        = dl165_on_enable,
+    .on_enable        = dl165_on_resume,
     .on_resume        = dl165_on_resume,
     .on_disconnect    = dl165_on_disconnect,
     .notify_shutdown  = dl165_notify_shutdown,
