@@ -23,6 +23,17 @@
 #define LOG_TAG "DL165Android"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO,  LOG_TAG, __VA_ARGS__)
 
+static void report_status(const dl165_fb_t *fb, uint32_t fps, const stream_host_t *host)
+{
+    char msg[64];
+    if (fb->blanked) {
+        snprintf(msg, sizeof(msg), "standby");
+    } else {
+        snprintf(msg, sizeof(msg), "live %u %u %u", fb->width, fb->height, fps);
+    }
+    host->set_status(host->ctx, msg);
+}
+
 void stream_run_dl165_session(int sock, const uint8_t probe[4],
                               dl165_proto_t *proto, dl165_fb_t *fb,
                               uint8_t *rx_buf, size_t rx_cap,
@@ -34,6 +45,8 @@ void stream_run_dl165_session(int sock, const uint8_t probe[4],
     uint64_t last_stat_ms = last_present_ms;
     uint32_t frames_this_sec = 0U;
     uint64_t bytes_this_sec = 4U;
+    uint32_t shown_w = 0U;
+    uint32_t shown_h = 0U;
 
     struct pollfd pfd;
     pfd.fd = sock;
@@ -95,6 +108,13 @@ void stream_run_dl165_session(int sock, const uint8_t probe[4],
             last_present_ms = stream_monotonic_ms();
         }
 
+        /* Tell the UI about a new picture size at once so it can fit the view to it. */
+        if (presented && (fb->width != shown_w || fb->height != shown_h)) {
+            shown_w = fb->width;
+            shown_h = fb->height;
+            report_status(fb, frames_this_sec, host);
+        }
+
         uint64_t now = stream_monotonic_ms();
         if (now - last_stat_ms >= 1000ULL) {
             double mbps = (double)bytes_this_sec / (1024.0 * 1024.0);
@@ -106,14 +126,7 @@ void stream_run_dl165_session(int sock, const uint8_t probe[4],
                      (unsigned long long)proto->unknown_opcodes,
                      frames_this_sec, mbps);
             }
-            char msg[160];
-            if (fb->blanked) {
-                snprintf(msg, sizeof(msg), "standby");
-            } else {
-                snprintf(msg, sizeof(msg), "live %u %u %u",
-                         fb->width, fb->height, frames_this_sec);
-            }
-            host->set_status(host->ctx, msg);
+            report_status(fb, frames_this_sec, host);
             frames_this_sec = 0U;
             bytes_this_sec = 0U;
             last_stat_ms = now;

@@ -12,7 +12,9 @@
     <string name="brightness">Brightness</string>
     <string name="contrast">Contrast</string>
     <string name="reset">Reset brightness and contrast</string>
-    <string name="auto_rotate">Rotate automatically</string>
+    <string name="orient_auto">Rotate automatically</string>
+    <string name="orient_landscape">Keep landscape</string>
+    <string name="orient_portrait">Keep portrait</string>
     <string name="waiting">Waiting for the PC</string>
     <string name="choose_mode">Choose DisplayLink or GUD</string>
     <string name="no_module">Can’t reach the Magisk module</string>

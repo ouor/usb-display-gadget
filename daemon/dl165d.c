@@ -254,8 +254,12 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    signal(SIGINT, on_signal);
-    signal(SIGTERM, on_signal);
+    /* No SA_RESTART: the signal has to interrupt the blocking ep0 read. */
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = on_signal;
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
 
     dl165_shm_t *shm = daemon_shm_create(opts.width, opts.height);
     if (!shm) {

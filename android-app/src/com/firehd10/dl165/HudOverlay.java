@@ -44,10 +44,17 @@ final class HudOverlay {
             "1280x800", "1600x900", "1920x1080", "1920x1200"
     };
 
+    static final int ORIENT_AUTO = 0;
+    static final int ORIENT_LANDSCAPE = 1;
+    static final int ORIENT_PORTRAIT = 2;
+    private static final int[] ORIENT_IDS = {
+            R.id.orient_auto, R.id.orient_landscape, R.id.orient_portrait
+    };
+
     interface Listener {
         void onModeCommand(String cmd);
         void onResolutionSelected(String preset);
-        void onAutoRotateToggled();
+        void onOrientationSelected(int choice);
         void onBrightnessChanged(int pct);
         void onBrightnessCommitted();
         void onContrastChanged(int pct);
@@ -59,7 +66,7 @@ final class HudOverlay {
     private final View panel;
     private final ViewGroup modes;
     private final ViewGroup resolutions;
-    private final View autoRotateButton;
+    private final View surface;
     private final View liveDot;
     private final TextView sizeText;
     private final TextView fpsText;
@@ -74,6 +81,8 @@ final class HudOverlay {
     private final Runnable hideRunnable = () -> setPanelVisible(false);
     private boolean panelVisible = true;
     private boolean hasPicture = false;
+    private int pictureWidth;
+    private int pictureHeight;
     private boolean busy = false;
 
     HudOverlay(Activity activity, int brightnessPct, int contrastPct, Listener listener) {
@@ -81,7 +90,7 @@ final class HudOverlay {
         panel = activity.findViewById(R.id.panel);
         modes = activity.findViewById(R.id.modes);
         resolutions = activity.findViewById(R.id.resolutions);
-        autoRotateButton = activity.findViewById(R.id.auto_rotate);
+        surface = activity.findViewById(R.id.surface);
         liveDot = activity.findViewById(R.id.live_dot);
         sizeText = activity.findViewById(R.id.size);
         fpsText = activity.findViewById(R.id.fps);
@@ -100,7 +109,10 @@ final class HudOverlay {
             final String res = RESOLUTIONS[i];
             activity.findViewById(RES_IDS[i]).setOnClickListener(v -> listener.onResolutionSelected(res));
         }
-        autoRotateButton.setOnClickListener(v -> listener.onAutoRotateToggled());
+        for (int i = 0; i < ORIENT_IDS.length; i++) {
+            final int choice = i;
+            activity.findViewById(ORIENT_IDS[i]).setOnClickListener(v -> listener.onOrientationSelected(choice));
+        }
         activity.findViewById(R.id.reset).setOnClickListener(v -> listener.onControlsReset());
 
         bindSlider(brightness, BRIGHTNESS_MIN, pct -> {
@@ -111,6 +123,13 @@ final class HudOverlay {
             showContrast(pct);
             listener.onContrastChanged(pct);
         }, listener::onContrastCommitted);
+
+        ((View) surface.getParent()).addOnLayoutChangeListener(
+                (v, l, t, r, b, ol, ot, or, ob) -> {
+                    if (r - l != or - ol || b - t != ob - ot) {
+                        v.post(this::fitSurface);
+                    }
+                });
 
         syncControls(brightnessPct, contrastPct);
         onConfigurationChanged(activity.getResources().getConfiguration());
@@ -141,11 +160,44 @@ final class HudOverlay {
         ViewGroup.LayoutParams lp = panel.getLayoutParams();
         lp.width = Math.round(widthDp * density);
         panel.setLayoutParams(lp);
+
+        boolean portrait = config.orientation == Configuration.ORIENTATION_PORTRAIT;
+        for (int i = 0; i < RESOLUTIONS.length; i++) {
+            String[] size = RESOLUTIONS[i].split("x");
+            setText(activity.findViewById(RES_IDS[i]),
+                    portrait ? size[1] + "×" + size[0] : size[0] + "×" + size[1]);
+        }
+    }
+
+    /* Largest area with the picture's proportions; bars fill the rest. */
+    private void fitSurface() {
+        View root = (View) surface.getParent();
+        int w = root.getWidth();
+        int h = root.getHeight();
+        if (w == 0 || h == 0 || pictureWidth == 0 || pictureHeight == 0) {
+            return;
+        }
+        if ((long) w * pictureHeight > (long) h * pictureWidth) {
+            w = Math.round((float) h * pictureWidth / pictureHeight);
+        } else {
+            h = Math.round((float) w * pictureHeight / pictureWidth);
+        }
+        ViewGroup.LayoutParams lp = surface.getLayoutParams();
+        if (lp.width != w || lp.height != h) {
+            lp.width = w;
+            lp.height = h;
+            surface.setLayoutParams(lp);
+        }
     }
 
     /* --- Picture state --- */
 
     void showPicture(int width, int height, int fps) {
+        if (pictureWidth != width || pictureHeight != height) {
+            pictureWidth = width;
+            pictureHeight = height;
+            fitSurface();
+        }
         setText(sizeText, activity.getString(R.string.size, width, height));
         setText(fpsText, activity.getString(R.string.fps, fps));
         liveDot.setVisibility(View.VISIBLE);
@@ -153,7 +205,7 @@ final class HudOverlay {
         setHasPicture(true);
     }
 
-    /* The PC turned this monitor off: stay black like a real one. */
+    /* The PC turned this monitor off, or is about to send a new picture: stay black. */
     void showStandby() {
         clearStats();
         placeholder.setVisibility(View.GONE);
@@ -229,14 +281,16 @@ final class HudOverlay {
 
     /* --- Control state --- */
 
-    void updateSelection(String mode, boolean autoRotate, String resolution) {
+    void updateSelection(String mode, int orientChoice, String resolution) {
         for (int i = 0; i < MODES.length; i++) {
             activity.findViewById(MODE_IDS[i]).setSelected(MODES[i].equals(mode));
         }
         for (int i = 0; i < RESOLUTIONS.length; i++) {
             activity.findViewById(RES_IDS[i]).setSelected(RESOLUTIONS[i].equals(resolution));
         }
-        autoRotateButton.setSelected(autoRotate);
+        for (int i = 0; i < ORIENT_IDS.length; i++) {
+            activity.findViewById(ORIENT_IDS[i]).setSelected(i == orientChoice);
+        }
     }
 
     /* Block mode and resolution taps while the gadget is being reconfigured. */

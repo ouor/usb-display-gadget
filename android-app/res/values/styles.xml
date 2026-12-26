@@ -26,6 +26,14 @@
         <item name="android:focusable">true</item>
     </style>
 
+    <style name="IconSegment">
+        <item name="android:layout_width">56dp</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:background">@drawable/segment</item>
+        <item name="android:scaleType">center</item>
+        <item name="android:tint">@color/segment_text</item>
+    </style>
+
     <style name="IconButton">
         <item name="android:layout_width">48dp</item>
         <item name="android:layout_height">48dp</item>

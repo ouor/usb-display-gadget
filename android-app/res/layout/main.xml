@@ -8,7 +8,8 @@
     <SurfaceView
         android:id="@+id/surface"
         android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+        android:layout_height="match_parent"
+        android:layout_gravity="center" />
 
     <!-- Shown instead of the picture until the PC sends one. -->
     <LinearLayout
@@ -88,11 +89,28 @@
                 android:textColor="@color/text_dim"
                 android:textSize="14sp" />
 
-            <ImageButton
-                android:id="@+id/auto_rotate"
-                style="@style/IconButton"
-                android:contentDescription="@string/auto_rotate"
-                android:src="@drawable/ic_rotate" />
+            <LinearLayout
+                style="@style/SegmentGroup"
+                android:layout_width="wrap_content">
+
+                <ImageButton
+                    android:id="@+id/orient_auto"
+                    style="@style/IconSegment"
+                    android:contentDescription="@string/orient_auto"
+                    android:src="@drawable/ic_rotate" />
+
+                <ImageButton
+                    android:id="@+id/orient_landscape"
+                    style="@style/IconSegment"
+                    android:contentDescription="@string/orient_landscape"
+                    android:src="@drawable/ic_landscape" />
+
+                <ImageButton
+                    android:id="@+id/orient_portrait"
+                    style="@style/IconSegment"
+                    android:contentDescription="@string/orient_portrait"
+                    android:src="@drawable/ic_portrait" />
+            </LinearLayout>
         </LinearLayout>
 
         <LinearLayout

@@ -108,7 +108,7 @@ static void *receiver_thread_main(void *arg)
 
         int sock = stream_connect_tcp(g_state.host, g_state.port);
         if (sock < 0) {
-            struct timespec ts = {0, 500 * 1000 * 1000}; /* retry every 500 ms */
+            struct timespec ts = {0, 150 * 1000 * 1000}; /* retry every 150 ms */
             nanosleep(&ts, NULL);
             continue;
         }
@@ -139,7 +139,7 @@ static void *receiver_thread_main(void *arg)
 
         /* Pause briefly before reconnecting so we don't spin while host is idle. */
         if (g_state.running) {
-            struct timespec ts = {0, 500 * 1000 * 1000};
+            struct timespec ts = {0, 150 * 1000 * 1000};
             nanosleep(&ts, NULL);
         }
     }

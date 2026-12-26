@@ -174,6 +174,38 @@ get_udc_name() {
     done
 }
 
+launch_daemon_configfs() {
+    PROTO="$1"
+    compute_dims
+    UDC="$(get_udc_name)"
+    nohup "${DAEMON}" \
+        --proto "${PROTO}" \
+        --ffs "${FFS_DIR}" \
+        --udc-file "${GADGET_DIR}/UDC" \
+        --udc "${UDC}" \
+        --tcp-port 5565 \
+        --width "${W}" \
+        --height "${H}" \
+        --on-connect "${SCRIPT_DIR}/dl165_ctl.sh" \
+        </dev/null >"${LOG}" 2>&1 &
+    echo "${ORIENT}" > "${RUN_ORIENT_FILE}"
+    echo "${RES}" > "${RUN_RES_FILE}"
+}
+
+# The gadget itself stays as it is; only the EDID the daemon reports changes.
+relaunch_daemon_configfs() {
+    killall dl165d >/dev/null 2>&1 || true
+    # Unbinding also wakes the daemon if the signal did not reach its ep0 thread.
+    echo "" > "${GADGET_DIR}/UDC" 2>/dev/null || true
+    N=0
+    while pidof dl165d >/dev/null 2>&1 && [ "${N}" -lt 40 ]; do
+        sleep 0.05
+        N=$((N + 1))
+    done
+    killall -9 dl165d >/dev/null 2>&1 || true
+    launch_daemon_configfs "$1"
+}
+
 start_gadget_configfs() {
     VID="$1"
     PID="$2"
@@ -222,18 +254,7 @@ start_gadget_configfs() {
         echo "${PRODUCT}" > "${GADGET_DIR}/strings/0x409/product"
     fi
 
-    nohup "${DAEMON}" \
-        --proto "${PROTO}" \
-        --ffs "${FFS_DIR}" \
-        --udc-file "${GADGET_DIR}/UDC" \
-        --udc "${UDC}" \
-        --tcp-port 5565 \
-        --width "${W}" \
-        --height "${H}" \
-        --on-connect "${SCRIPT_DIR}/dl165_ctl.sh" \
-        </dev/null >"${LOG}" 2>&1 &
-    echo "${ORIENT}" > "${RUN_ORIENT_FILE}"
-    echo "${RES}" > "${RUN_RES_FILE}"
+    launch_daemon_configfs "${PROTO}"
     sleep 0.5
 }
 
@@ -323,6 +344,12 @@ start_gadget() {
 
 restart_active_mode() {
     CUR_MODE="$(current_usb_mode)"
+    if [ "${USB_BACKEND}" = "configfs" ] && pidof dl165d >/dev/null 2>&1; then
+        case "${CUR_MODE}" in
+            udl|test) relaunch_daemon_configfs "dl165"; return 0 ;;
+            gud)      relaunch_daemon_configfs "gud"; return 0 ;;
+        esac
+    fi
     case "${CUR_MODE}" in
         udl)  start_gadget "17e9" "02ee" "dl165" "DisplayLink" "FireHD10-DL165" ;;
         gud)  start_gadget "1d50" "614d" "gud"   "FireHD10"    "FireHD10-GUD" ;;

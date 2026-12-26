@@ -14,8 +14,8 @@ This repository also ships **[`DL165Display.app`](macos-dl165-host/README.md)**,
 
 ## Features
 - **Dual USB display protocols** — DisplayLink DL-165 (`udl`) and Generic USB Display (`gud`) with LZ4 compression in a single daemon and Android app.
-- **Resolution presets & auto-rotation** — `1280×800`, `1600×900`, `1920×1080`, and `1920×1200`, with 4-way rotation and automatic portrait ↔ landscape EDID switching.
-- **On-screen control panel** — USB mode (**DisplayLink** / **GUD** / **Test** / **ADB**), resolution, brightness (`5%..100%` or `Auto`), contrast (`50%..200%`) and automatic rotation. Hides itself while a picture is shown; tap the picture to bring it back. English and Korean.
+- **Resolution presets & auto-rotation** — `1280×800`, `1600×900`, `1920×1080`, and `1920×1200`, with automatic portrait ↔ landscape switching on the PC as the tablet is turned. The panel can also keep it in landscape or portrait.
+- **On-screen control panel** — USB mode (**DisplayLink** / **GUD** / **Test** / **ADB**), resolution, brightness (`5%..100%` or `Auto`), contrast (`50%..200%`) and orientation (automatic / landscape / portrait). Hides itself while a picture is shown; tap the picture to bring it back. English and Korean.
 - **Opens by itself** — The last display mode comes back after a reboot, and the app opens and wakes the screen when the PC connects. Choose **ADB** in the panel to stop this and get USB debugging back. The screen may turn off when the PC provides no picture.
 - **Easy Android packaging** — Flashable **Magisk / KernelSU** module (`arm64-v8a` + `armeabi-v7a`, ConfigFS & `android_usb` auto-detect, SELinux Enforcing) plus a tri-ABI APK.
 - **Native macOS host app** — Single self-contained `.app` bundle with hotplug/rotation support, monochromatic template menu-bar icon, live FPS/MiB/s stats, and classic skeuomorphic CRT icon.

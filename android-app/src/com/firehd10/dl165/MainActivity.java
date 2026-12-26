@@ -5,7 +5,7 @@
  *   - Native NDK RGB565 decoder/renderer (`libdl165_android.so` via SurfaceView)
  *   - `HudOverlay` (control panel and the placeholder shown before the first picture)
  *   - `CtlClient` (localhost `:5566` USB gadget mode & EDID orientation switcher)
- *   - 4-way sensor rotation with debounced EDID orientation sync & persisted prefs
+ *   - Sensor or fixed orientation, with the PC resolution following it
  *
  * Tap the picture to show or hide the control panel.
  */
@@ -19,6 +19,7 @@ import android.content.res.Configuration;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
@@ -47,12 +48,15 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
     private static final int CTL_PORT = 5566;
 
     private static final String PREFS_NAME = "dl165_prefs";
-    private static final String PREF_AUTO_ROTATE = "auto_rotate";
+    private static final String PREF_ORIENTATION = "orientation";
     private static final String PREF_BRIGHTNESS_PCT = "brightness_pct";
     private static final String PREF_CONTRAST_PCT = "contrast_pct";
 
-    private static final long ORIENT_DEBOUNCE_MS = 900L;
+    private static final long ORIENT_DEBOUNCE_MS = 400L;
     private static final long ORIENT_RESUME_SYNC_MS = 400L;
+    private static final long STATUS_POLL_MS = 200L;
+    /* A mode, size or orientation change interrupts the picture for about this long. */
+    private static final long PICTURE_GAP_MS = 6000L;
 
     private SharedPreferences prefs;
     private HudOverlay hud;
@@ -65,7 +69,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
     private String daemonOrient = "landscape";
     private boolean daemonOrientKnown = false;
 
-    private boolean autoRotate = true;
+    /* An ActivityInfo.SCREEN_ORIENTATION_* value: FULL_SENSOR, or the one kept by the user. */
+    private int orientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR;
+    private long lastPictureMs = -PICTURE_GAP_MS;
     private int brightnessPct = -1; /* -1 = system default (BRIGHTNESS_OVERRIDE_NONE) */
     private int contrastPct = 100;
 
@@ -75,7 +81,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
         public void run() {
             final String target = pendingOrientTarget;
             pendingOrientTarget = null;
-            if (!autoRotate || target == null) {
+            if (target == null) {
                 return;
             }
             if (daemonOrientKnown && target.equals(daemonOrient)) {
@@ -90,7 +96,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
         @Override
         public void run() {
             showStreamStatus(nativeGetStatus());
-            uiHandler.postDelayed(this, 500);
+            uiHandler.postDelayed(this, STATUS_POLL_MS);
         }
     };
 
@@ -101,10 +107,12 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
             case "live":
                 hud.showPicture(Integer.parseInt(parts[1]), Integer.parseInt(parts[2]),
                         Integer.parseInt(parts[3]));
+                lastPictureMs = SystemClock.uptimeMillis();
                 setKeepScreenOn(true);
                 return;
             case "standby":
                 hud.showStandby();
+                lastPictureMs = SystemClock.uptimeMillis();
                 break;
             case "nomem":
                 hud.showPlaceholder(R.string.out_of_memory);
@@ -114,6 +122,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
                     hud.showPlaceholder(R.string.no_module);
                 } else if ("adb".equals(currentMode)) {
                     hud.showPlaceholder(R.string.choose_mode);
+                } else if (SystemClock.uptimeMillis() - lastPictureMs < PICTURE_GAP_MS) {
+                    hud.showStandby();
+                    return;
                 } else if ("waiting".equals(parts[0])) {
                     hud.showPlaceholder(R.string.waiting);
                 } else {
@@ -137,21 +148,49 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
         return (cfg.orientation == Configuration.ORIENTATION_PORTRAIT) ? "portrait" : "landscape";
     }
 
-    private void applyAutoRotateState() {
-        setRequestedOrientation(autoRotate
-                ? ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
-                : ActivityInfo.SCREEN_ORIENTATION_LOCKED);
-        if (!autoRotate) {
-            pendingOrientTarget = null;
-            uiHandler.removeCallbacks(orientSyncRunnable);
+    private int orientChoice() {
+        switch (orientation) {
+            case ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE:
+            case ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE:
+                return HudOverlay.ORIENT_LANDSCAPE;
+            case ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:
+            case ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT:
+                return HudOverlay.ORIENT_PORTRAIT;
+            default:
+                return HudOverlay.ORIENT_AUTO;
         }
-        hud.updateSelection(currentMode, autoRotate, currentRes);
+    }
+
+    /* Keep the side that is up now if the tablet is already held that way. */
+    private int fixedOrientation(boolean portrait) {
+        int rotation = getWindowManager().getDefaultDisplay().getRotation();
+        boolean nowPortrait = "portrait".equals(getWindowOrientName(getResources().getConfiguration()));
+        boolean quarterTurn = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270;
+        boolean naturalPortrait = nowPortrait != quarterTurn;
+        /* Which rotations Android calls "reverse" depends on the panel's natural side. */
+        boolean reverse = nowPortrait == portrait && (rotation == Surface.ROTATION_180
+                || rotation == (naturalPortrait ? Surface.ROTATION_270 : Surface.ROTATION_90));
+        if (portrait) {
+            return reverse ? ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
+                    : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+        }
+        return reverse ? ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+                : ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
+    }
+
+    /* A kept orientation counts at once: at launch the window may still be the other way up. */
+    private String getTargetOrientName(Configuration cfg) {
+        switch (orientChoice()) {
+            case HudOverlay.ORIENT_LANDSCAPE:
+                return "landscape";
+            case HudOverlay.ORIENT_PORTRAIT:
+                return "portrait";
+            default:
+                return getWindowOrientName(cfg);
+        }
     }
 
     private void scheduleOrientSync(String targetOrient, long delayMs) {
-        if (!autoRotate) {
-            return;
-        }
         if (daemonOrientKnown && targetOrient.equals(daemonOrient)) {
             pendingOrientTarget = null;
             uiHandler.removeCallbacks(orientSyncRunnable);
@@ -188,15 +227,15 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
             if (resp.hasRes) {
                 currentRes = resp.res;
             }
-            hud.updateSelection(currentMode, autoRotate, currentRes);
+            hud.updateSelection(currentMode, orientChoice(), currentRes);
             if (changesGadget) {
                 hud.setBusy(false);
                 if (!resp.ok) {
                     Toast.makeText(this, R.string.command_failed, Toast.LENGTH_SHORT).show();
                 }
             }
-            if (checkOrientAfter && autoRotate && resp.hasOrient) {
-                String winOrient = getWindowOrientName(getResources().getConfiguration());
+            if (checkOrientAfter && resp.hasOrient) {
+                String winOrient = getTargetOrientName(getResources().getConfiguration());
                 if (!winOrient.equals(resp.orient)) {
                     scheduleOrientSync(winOrient, ORIENT_RESUME_SYNC_MS);
                 }
@@ -209,7 +248,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
         super.onCreate(savedInstanceState);
 
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        autoRotate = prefs.getBoolean(PREF_AUTO_ROTATE, true);
+        orientation = prefs.getInt(PREF_ORIENTATION, ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
+        setRequestedOrientation(orientation);
         brightnessPct = prefs.getInt(PREF_BRIGHTNESS_PCT, -1);
         contrastPct = Math.max(HudOverlay.CONTRAST_MIN, Math.min(HudOverlay.CONTRAST_MAX,
                 prefs.getInt(PREF_CONTRAST_PCT, 100)));
@@ -226,7 +266,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
         setContentView(R.layout.main);
         ((SurfaceView) findViewById(R.id.surface)).getHolder().addCallback(this);
         hud = new HudOverlay(this, brightnessPct, contrastPct, this);
-        applyAutoRotateState();
+        hud.updateSelection(currentMode, orientChoice(), currentRes);
 
         findViewById(R.id.root).setOnClickListener(v -> {
             hud.togglePanel();
@@ -246,7 +286,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
         super.onConfigurationChanged(newConfig);
         hud.onConfigurationChanged(newConfig);
         enterImmersiveFullscreen();
-        scheduleOrientSync(getWindowOrientName(newConfig), ORIENT_DEBOUNCE_MS);
+        scheduleOrientSync(getTargetOrientName(newConfig), ORIENT_DEBOUNCE_MS);
         nativeRequestRedraw();
     }
 
@@ -309,14 +349,13 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
     }
 
     @Override
-    public void onAutoRotateToggled() {
-        autoRotate = !autoRotate;
-        prefs.edit().putBoolean(PREF_AUTO_ROTATE, autoRotate).apply();
-        applyAutoRotateState();
-        if (autoRotate) {
-            scheduleOrientSync(getWindowOrientName(getResources().getConfiguration()),
-                    ORIENT_RESUME_SYNC_MS);
-        }
+    public void onOrientationSelected(int choice) {
+        orientation = (choice == HudOverlay.ORIENT_AUTO)
+                ? ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                : fixedOrientation(choice == HudOverlay.ORIENT_PORTRAIT);
+        prefs.edit().putInt(PREF_ORIENTATION, orientation).apply();
+        setRequestedOrientation(orientation);
+        hud.updateSelection(currentMode, orientChoice(), currentRes);
     }
 
     @Override
