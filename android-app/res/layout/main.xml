@@ -1,0 +1,219 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@android:color/black">
+
+    <SurfaceView
+        android:id="@+id/surface"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- Shown instead of the picture until the PC sends one. -->
+    <LinearLayout
+        android:id="@+id/placeholder"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@android:color/black"
+        android:gravity="center_horizontal"
+        android:orientation="vertical">
+
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:layout_weight="2" />
+
+        <ImageView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_monitor"
+            android:tint="@color/text_dim" />
+
+        <TextView
+            android:id="@+id/placeholder_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:textColor="@color/text"
+            android:textSize="18sp" />
+
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:layout_weight="5" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/panel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="24dp"
+        android:background="@drawable/panel"
+        android:clickable="true"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical">
+
+            <ImageView
+                android:id="@+id/live_dot"
+                android:layout_width="8dp"
+                android:layout_height="8dp"
+                android:layout_marginStart="4dp"
+                android:layout_marginEnd="10dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/live_dot"
+                android:visibility="invisible" />
+
+            <TextView
+                android:id="@+id/size"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="@color/text"
+                android:textSize="18sp" />
+
+            <TextView
+                android:id="@+id/fps"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:layout_weight="1"
+                android:fontFeatureSettings="tnum"
+                android:textColor="@color/text_dim"
+                android:textSize="14sp" />
+
+            <ImageButton
+                android:id="@+id/auto_rotate"
+                style="@style/IconButton"
+                android:contentDescription="@string/auto_rotate"
+                android:src="@drawable/ic_rotate" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/modes"
+            style="@style/SegmentGroup"
+            android:layout_marginTop="12dp">
+
+            <TextView
+                android:id="@+id/mode_udl"
+                style="@style/Segment"
+                android:text="@string/mode_displaylink" />
+
+            <TextView
+                android:id="@+id/mode_gud"
+                style="@style/Segment"
+                android:text="@string/mode_gud" />
+
+            <TextView
+                android:id="@+id/mode_test"
+                style="@style/Segment"
+                android:text="@string/mode_test" />
+
+            <TextView
+                android:id="@+id/mode_adb"
+                style="@style/Segment"
+                android:text="@string/mode_adb" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/resolutions"
+            style="@style/SegmentGroup"
+            android:layout_marginTop="8dp">
+
+            <TextView
+                android:id="@+id/res_1280x800"
+                style="@style/Segment"
+                android:text="1280×800" />
+
+            <TextView
+                android:id="@+id/res_1600x900"
+                style="@style/Segment"
+                android:text="1600×900" />
+
+            <TextView
+                android:id="@+id/res_1920x1080"
+                style="@style/Segment"
+                android:text="1920×1080" />
+
+            <TextView
+                android:id="@+id/res_1920x1200"
+                style="@style/Segment"
+                android:text="1920×1200" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center_vertical"
+            android:paddingStart="4dp"
+            android:paddingEnd="0dp">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical">
+
+                    <ImageView
+                        android:layout_width="24dp"
+                        android:layout_height="24dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_brightness"
+                        android:tint="@color/text_dim" />
+
+                    <SeekBar
+                        android:id="@+id/brightness"
+                        style="@style/Slider"
+                        android:contentDescription="@string/brightness"
+                        android:max="95" />
+
+                    <TextView
+                        android:id="@+id/brightness_value"
+                        style="@style/SliderValue" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical">
+
+                    <ImageView
+                        android:layout_width="24dp"
+                        android:layout_height="24dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_contrast"
+                        android:tint="@color/text_dim" />
+
+                    <SeekBar
+                        android:id="@+id/contrast"
+                        style="@style/Slider"
+                        android:contentDescription="@string/contrast"
+                        android:max="150" />
+
+                    <TextView
+                        android:id="@+id/contrast_value"
+                        style="@style/SliderValue" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <ImageButton
+                android:id="@+id/reset"
+                style="@style/IconButton"
+                android:layout_marginStart="16dp"
+                android:contentDescription="@string/reset"
+                android:src="@drawable/ic_reset" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

@@ -27,13 +27,15 @@ final class CtlClient {
         final String res;
         final boolean hasOrient;
         final boolean hasRes;
+        final boolean ok;
 
-        Response(String mode, String orient, String res, boolean hasOrient, boolean hasRes) {
+        Response(String mode, String orient, String res, boolean hasOrient, boolean hasRes, boolean ok) {
             this.mode = mode;
             this.orient = orient;
             this.res = res;
             this.hasOrient = hasOrient;
             this.hasRes = hasRes;
+            this.ok = ok;
         }
     }
 
@@ -63,9 +65,12 @@ final class CtlClient {
             String resultRes = fallbackRes;
             boolean gotOrient = false;
             boolean gotRes = false;
+            boolean connected = false;
+            boolean ok = false;
 
             try (Socket s = new Socket()) {
                 s.connect(new InetSocketAddress(host, port), 1500);
+                connected = true;
                 s.setSoTimeout(6000);
                 OutputStream out = s.getOutputStream();
                 out.write((cmd + "\n").getBytes(StandardCharsets.US_ASCII));
@@ -74,6 +79,7 @@ final class CtlClient {
                         new InputStreamReader(s.getInputStream(), StandardCharsets.US_ASCII));
                 String line = in.readLine();
                 if (line != null && (line.startsWith("OK ") || line.startsWith("ERR "))) {
+                    ok = line.startsWith("OK ");
                     String[] parts = line.trim().split("\\s+");
                     if (parts.length >= 2) {
                         resultMode = parts[1];
@@ -88,10 +94,12 @@ final class CtlClient {
                     }
                 }
             } catch (Exception e) {
-                resultMode = "no-ctl";
+                if (!connected) {
+                    resultMode = "no-ctl";
+                }
             }
 
-            final Response resp = new Response(resultMode, resultOrient, resultRes, gotOrient, gotRes);
+            final Response resp = new Response(resultMode, resultOrient, resultRes, gotOrient, gotRes, ok);
             uiHandler.post(() -> callback.onResponse(resp));
         });
     }

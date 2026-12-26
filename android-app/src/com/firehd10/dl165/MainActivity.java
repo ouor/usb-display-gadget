@@ -3,11 +3,11 @@
  *
  * Coordinates:
  *   - Native NDK RGB565 decoder/renderer (`libdl165_android.so` via SurfaceView)
- *   - `HudOverlay` (status pill, USB mode bar, brightness/contrast/resolution HUD)
+ *   - `HudOverlay` (control panel and the placeholder shown before the first picture)
  *   - `CtlClient` (localhost `:5566` USB gadget mode & EDID orientation switcher)
  *   - 4-way sensor rotation with debounced EDID orientation sync & persisted prefs
  *
- * Tap anywhere on the display surface to hide/show the HUD for pure fullscreen.
+ * Tap the picture to show or hide the control panel.
  */
 
 package com.firehd10.dl165;
@@ -16,16 +16,16 @@ import android.app.Activity;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
-import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.WindowManager;
-import android.widget.FrameLayout;
+import android.widget.Toast;
 
 public class MainActivity extends Activity implements SurfaceHolder.Callback, HudOverlay.Listener {
 
@@ -59,7 +59,6 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
 
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
 
-    private boolean showHud = true;
     private String currentMode = "unknown";
     private String currentRes = "1280x800";
     private String daemonOrient = "landscape";
@@ -89,12 +88,38 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
     private final Runnable statusPoller = new Runnable() {
         @Override
         public void run() {
-            if (hud != null) {
-                hud.setStatusText(nativeGetStatus() + "  [" + currentMode.toUpperCase() + "]");
-            }
+            showStreamStatus(nativeGetStatus());
             uiHandler.postDelayed(this, 500);
         }
     };
+
+    /* Status words are produced by android-app/jni (see stream_common.h). */
+    private void showStreamStatus(String status) {
+        String[] parts = status.split(" ");
+        switch (parts[0]) {
+            case "live":
+                hud.showPicture(Integer.parseInt(parts[1]), Integer.parseInt(parts[2]),
+                        Integer.parseInt(parts[3]));
+                break;
+            case "standby":
+                hud.showStandby();
+                break;
+            case "nomem":
+                hud.showPlaceholder(R.string.out_of_memory);
+                break;
+            default:
+                if ("no-ctl".equals(currentMode)) {
+                    hud.showPlaceholder(R.string.no_module);
+                } else if ("adb".equals(currentMode)) {
+                    hud.showPlaceholder(R.string.choose_mode);
+                } else if ("waiting".equals(parts[0])) {
+                    hud.showPlaceholder(R.string.waiting);
+                } else {
+                    hud.showPlaceholder(0);
+                }
+                break;
+        }
+    }
 
     private String getWindowOrientName(Configuration cfg) {
         return (cfg.orientation == Configuration.ORIENTATION_PORTRAIT) ? "portrait" : "landscape";
@@ -108,9 +133,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
             pendingOrientTarget = null;
             uiHandler.removeCallbacks(orientSyncRunnable);
         }
-        if (hud != null) {
-            hud.updateHighlights(currentMode, autoRotate, currentRes);
-        }
+        hud.updateSelection(currentMode, autoRotate, currentRes);
     }
 
     private void scheduleOrientSync(String targetOrient, long delayMs) {
@@ -140,6 +163,10 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
     }
 
     private void sendCtlCommand(final String cmd, final boolean checkOrientAfter) {
+        final boolean changesGadget = !"status".equals(cmd);
+        if (changesGadget) {
+            hud.setBusy(true);
+        }
         ctlClient.send(cmd, currentMode, daemonOrient, currentRes, resp -> {
             currentMode = resp.mode;
             if (resp.hasOrient) {
@@ -149,8 +176,12 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
             if (resp.hasRes) {
                 currentRes = resp.res;
             }
-            if (hud != null) {
-                hud.updateHighlights(currentMode, autoRotate, currentRes);
+            hud.updateSelection(currentMode, autoRotate, currentRes);
+            if (changesGadget) {
+                hud.setBusy(false);
+                if (!resp.ok) {
+                    Toast.makeText(this, R.string.command_failed, Toast.LENGTH_SHORT).show();
+                }
             }
             if (checkOrientAfter && autoRotate && resp.hasOrient) {
                 String winOrient = getWindowOrientName(getResources().getConfiguration());
@@ -180,33 +211,28 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
 
         ctlClient = new CtlClient(DEFAULT_HOST, CTL_PORT, uiHandler);
 
-        FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.BLACK);
-
-        SurfaceView surfaceView = new SurfaceView(this);
-        surfaceView.getHolder().addCallback(this);
-        root.addView(surfaceView, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT));
-
-        hud = new HudOverlay(this, root, brightnessPct, contrastPct, this);
-
+        setContentView(R.layout.main);
+        ((SurfaceView) findViewById(R.id.surface)).getHolder().addCallback(this);
+        hud = new HudOverlay(this, brightnessPct, contrastPct, this);
         applyAutoRotateState();
-        hud.updateHighlights("unknown", autoRotate, currentRes);
 
-        root.setOnClickListener(v -> {
-            showHud = !showHud;
-            hud.setVisible(showHud);
+        findViewById(R.id.root).setOnClickListener(v -> {
+            hud.togglePanel();
             enterImmersiveFullscreen();
         });
-
-        setContentView(root);
         enterImmersiveFullscreen();
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        hud.onTouch(event);
+        return super.dispatchTouchEvent(event);
     }
 
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        hud.onConfigurationChanged(newConfig);
         enterImmersiveFullscreen();
         scheduleOrientSync(getWindowOrientName(newConfig), ORIENT_DEBOUNCE_MS);
         nativeRequestRedraw();
@@ -224,6 +250,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
     protected void onResume() {
         super.onResume();
         uiHandler.post(statusPoller);
+        hud.scheduleHide();
         sendCtlCommand("status", true);
     }
 
@@ -232,6 +259,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
         uiHandler.removeCallbacks(statusPoller);
         uiHandler.removeCallbacks(orientSyncRunnable);
         pendingOrientTarget = null;
+        hud.cancelTimers();
         super.onPause();
     }
 

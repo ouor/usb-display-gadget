@@ -43,7 +43,7 @@ typedef struct {
     char               host[64];
     int                port;
 
-    /* Live status string shown in MainActivity's top-left HUD pill. */
+    /* Latest status polled by MainActivity (format: stream_common.h). */
     char               status_text[160];
 } receiver_state_t;
 
@@ -52,7 +52,7 @@ static receiver_state_t g_state = {
     .running         = false,
     .thread_started  = false,
     .renderer_inited = false,
-    .status_text     = "Idle",
+    .status_text     = "connecting",
 };
 
 static void ensure_renderer_inited(void)
@@ -86,7 +86,7 @@ static void *receiver_thread_main(void *arg)
         LOGE("Failed to allocate framebuffer/rx memory");
         free(pixel_mem);
         free(rx_buf);
-        set_status_cb(&g_state, "Error: out of memory");
+        set_status_cb(&g_state, "nomem");
         return NULL;
     }
 
@@ -104,10 +104,7 @@ static void *receiver_thread_main(void *arg)
     };
 
     while (g_state.running) {
-        char msg[160];
-        snprintf(msg, sizeof(msg), "Waiting for DL-165 stream on %s:%d...",
-                 g_state.host, g_state.port);
-        set_status_cb(&g_state, msg);
+        set_status_cb(&g_state, "connecting");
 
         int sock = stream_connect_tcp(g_state.host, g_state.port);
         if (sock < 0) {
@@ -117,7 +114,7 @@ static void *receiver_thread_main(void *arg)
         }
 
         LOGI("Connected to stream at %s:%d!", g_state.host, g_state.port);
-        set_status_cb(&g_state, "Connected — waiting for first frame...");
+        set_status_cb(&g_state, "waiting");
 
         /* Auto-detect framed GUD1 vs raw DisplayLink 0xAF stream from first 4 bytes. */
         uint8_t probe[4];

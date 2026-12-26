@@ -108,10 +108,10 @@ void stream_run_dl165_session(int sock, const uint8_t probe[4],
             }
             char msg[160];
             if (fb->blanked) {
-                snprintf(msg, sizeof(msg), "Display off / standby — waiting for host...");
+                snprintf(msg, sizeof(msg), "standby");
             } else {
-                snprintf(msg, sizeof(msg), "DL-165 LIVE • %ux%u • %u fps • %.2f MiB/s",
-                         fb->width, fb->height, frames_this_sec, mbps);
+                snprintf(msg, sizeof(msg), "live %u %u %u",
+                         fb->width, fb->height, frames_this_sec);
             }
             host->set_status(host->ctx, msg);
             frames_this_sec = 0U;

@@ -16,6 +16,14 @@
 typedef struct {
     surface_renderer_t *renderer;
     const volatile bool *running;
+    /*
+     * Report what MainActivity should show, as one of:
+     *   "connecting"                  daemon not reachable yet
+     *   "waiting"                     connected, no picture yet
+     *   "live <width> <height> <fps>" picture on screen
+     *   "standby"                     host turned the display off
+     *   "nomem"                       out of memory
+     */
     void (*set_status)(void *ctx, const char *msg);
     void *ctx;
 } stream_host_t;

@@ -34,13 +34,12 @@ static void update_gud_stats(uint64_t *last_stat_ms,
     if (now - *last_stat_ms < 1000ULL) {
         return;
     }
-    double mbps = (double)(*bytes_this_sec) / (1024.0 * 1024.0);
     char msg[160];
     if (fb->blanked) {
-        snprintf(msg, sizeof(msg), "Display off / standby — waiting for host...");
+        snprintf(msg, sizeof(msg), "standby");
     } else {
-        snprintf(msg, sizeof(msg), "GUD LIVE • %ux%u • %u fps • %.2f MiB/s",
-                 fb->width, fb->height, *frames_this_sec, mbps);
+        snprintf(msg, sizeof(msg), "live %u %u %u",
+                 fb->width, fb->height, *frames_this_sec);
     }
     host->set_status(host->ctx, msg);
     *frames_this_sec = 0U;
@@ -114,12 +113,12 @@ void stream_run_gud_session(int sock, const uint8_t probe[4],
         LOGE("Failed to allocate GUD receiver buffers");
         free(payload_buf);
         free(lz4_scratch);
-        host->set_status(host->ctx, "Error: out of memory (GUD)");
+        host->set_status(host->ctx, "nomem");
         return;
     }
 
     LOGI("Detected GUD1 framed stream");
-    host->set_status(host->ctx, "GUD connected — waiting for first frame...");
+    host->set_status(host->ctx, "waiting");
 
     uint64_t last_present_ms = stream_monotonic_ms();
     uint64_t last_stat_ms = last_present_ms;

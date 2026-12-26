@@ -1,24 +1,24 @@
 /*
- * HudOverlay.java — Hideable translucent HUD controls for USB Display.
+ * HudOverlay.java — Control panel and "no picture yet" placeholder.
  *
- * Owns the three overlay widgets mounted over the fullscreen SurfaceView:
- *   - Top-left: live resolution / FPS / USB mode status pill
- *   - Top-right: one-tap USB mode (`DL-165`, `GUD`, `Test`, `ADB`) & `Auto-Rot` bar
- *   - Bottom-center: Brightness & Contrast sliders, Reset button, and Resolution presets
+ * Views come from res/layout/main.xml. While a picture is on screen the panel
+ * hides itself after a few seconds; without one it stays, because it is the
+ * only thing the user can act on.
  */
 
 package com.firehd10.dl165;
 
-import android.content.Context;
-import android.graphics.Color;
-import android.text.TextUtils;
-import android.view.Gravity;
+import android.app.Activity;
+import android.content.res.Configuration;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.MotionEvent;
 import android.view.View;
-import android.widget.Button;
-import android.widget.FrameLayout;
-import android.widget.LinearLayout;
+import android.view.ViewGroup;
 import android.widget.SeekBar;
 import android.widget.TextView;
+
+import java.util.function.IntConsumer;
 
 final class HudOverlay {
 
@@ -27,7 +27,20 @@ final class HudOverlay {
     static final int CONTRAST_MIN = 50;
     static final int CONTRAST_MAX = 200;
 
-    static final String[] RES_PRESETS = {
+    private static final int BRIGHTNESS_AUTO_THUMB = 50;
+    private static final long HIDE_DELAY_MS = 4000L;
+    private static final long FADE_MS = 150L;
+    private static final int PANEL_MAX_WIDTH_DP = 560;
+    private static final int PANEL_SIDE_MARGIN_DP = 16;
+
+    private static final int[] MODE_IDS = {
+            R.id.mode_udl, R.id.mode_gud, R.id.mode_test, R.id.mode_adb
+    };
+    private static final String[] MODES = {"udl", "gud", "test", "adb"};
+    private static final int[] RES_IDS = {
+            R.id.res_1280x800, R.id.res_1600x900, R.id.res_1920x1080, R.id.res_1920x1200
+    };
+    private static final String[] RESOLUTIONS = {
             "1280x800", "1600x900", "1920x1080", "1920x1200"
     };
 
@@ -42,347 +55,223 @@ final class HudOverlay {
         void onControlsReset();
     }
 
-    private final Context context;
-    private final Listener listener;
+    private final Activity activity;
+    private final View panel;
+    private final ViewGroup modes;
+    private final ViewGroup resolutions;
+    private final View autoRotateButton;
+    private final View liveDot;
+    private final TextView sizeText;
+    private final TextView fpsText;
+    private final View placeholder;
+    private final TextView placeholderText;
+    private final SeekBar brightness;
+    private final TextView brightnessValue;
+    private final SeekBar contrast;
+    private final TextView contrastValue;
 
-    private final TextView statusBanner;
-    private final LinearLayout modeBar;
-    private final LinearLayout controlsPanel;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable hideRunnable = () -> setPanelVisible(false);
+    private boolean panelVisible = true;
+    private boolean hasPicture = false;
+    private boolean busy = false;
 
-    private Button btnUdl;
-    private Button btnGud;
-    private Button btnTest;
-    private Button btnAdb;
-    private Button btnAutoRot;
-    private final Button[] resButtons = new Button[RES_PRESETS.length];
+    HudOverlay(Activity activity, int brightnessPct, int contrastPct, Listener listener) {
+        this.activity = activity;
+        panel = activity.findViewById(R.id.panel);
+        modes = activity.findViewById(R.id.modes);
+        resolutions = activity.findViewById(R.id.resolutions);
+        autoRotateButton = activity.findViewById(R.id.auto_rotate);
+        liveDot = activity.findViewById(R.id.live_dot);
+        sizeText = activity.findViewById(R.id.size);
+        fpsText = activity.findViewById(R.id.fps);
+        placeholder = activity.findViewById(R.id.placeholder);
+        placeholderText = activity.findViewById(R.id.placeholder_text);
+        brightness = activity.findViewById(R.id.brightness);
+        brightnessValue = activity.findViewById(R.id.brightness_value);
+        contrast = activity.findViewById(R.id.contrast);
+        contrastValue = activity.findViewById(R.id.contrast_value);
 
-    private SeekBar seekBrightness;
-    private TextView tvBrightnessVal;
-    private SeekBar seekContrast;
-    private TextView tvContrastVal;
-
-    HudOverlay(Context context,
-               FrameLayout root,
-               int initialBrightnessPct,
-               int initialContrastPct,
-               Listener listener) {
-        this.context = context;
-        this.listener = listener;
-
-        statusBanner = buildStatusBanner();
-        FrameLayout.LayoutParams hudParams = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP | Gravity.START);
-        hudParams.setMargins(24, 48, 24, 16);
-        root.addView(statusBanner, hudParams);
-
-        modeBar = buildModeBar();
-        FrameLayout.LayoutParams barParams = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP | Gravity.END);
-        barParams.setMargins(24, 42, 24, 16);
-        root.addView(modeBar, barParams);
-
-        controlsPanel = buildControlsPanel(initialBrightnessPct, initialContrastPct);
-        FrameLayout.LayoutParams ctlParams = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        ctlParams.setMargins(24, 16, 24, 48);
-        root.addView(controlsPanel, ctlParams);
-    }
-
-    void setStatusText(String text) {
-        statusBanner.setText(text);
-    }
-
-    void setVisible(boolean visible) {
-        int vis = visible ? View.VISIBLE : View.GONE;
-        statusBanner.setVisibility(vis);
-        modeBar.setVisibility(vis);
-        controlsPanel.setVisibility(vis);
-    }
-
-    void updateHighlights(String mode, boolean autoRotate, String currentRes) {
-        if (btnUdl != null) {
-            btnUdl.setAlpha(1.0f);
-            btnGud.setAlpha(1.0f);
-            btnTest.setAlpha(1.0f);
-            btnAdb.setAlpha(1.0f);
-            btnUdl.setBackgroundColor("udl".equals(mode)  ? 0xDD1E8E3E : 0xAA2A2A2A);
-            btnGud.setBackgroundColor("gud".equals(mode)  ? 0xDD00897B : 0xAA2A2A2A);
-            btnTest.setBackgroundColor("test".equals(mode) ? 0xDD1A73E8 : 0xAA2A2A2A);
-            btnAdb.setBackgroundColor("adb".equals(mode)  ? 0xDD7B1FA2 : 0xAA2A2A2A);
+        for (int i = 0; i < MODES.length; i++) {
+            final String mode = MODES[i];
+            activity.findViewById(MODE_IDS[i]).setOnClickListener(v -> listener.onModeCommand(mode));
         }
-        if (btnAutoRot != null) {
-            btnAutoRot.setAlpha(1.0f);
-            btnAutoRot.setBackgroundColor(autoRotate ? 0xDD1E8E3E : 0xAA2A2A2A);
+        for (int i = 0; i < RESOLUTIONS.length; i++) {
+            final String res = RESOLUTIONS[i];
+            activity.findViewById(RES_IDS[i]).setOnClickListener(v -> listener.onResolutionSelected(res));
         }
-        for (int i = 0; i < RES_PRESETS.length; i++) {
-            Button b = resButtons[i];
-            if (b != null) {
-                b.setAlpha(1.0f);
-                b.setBackgroundColor(RES_PRESETS[i].equals(currentRes) ? 0xDD00897B : 0xAA2A2A2A);
+        autoRotateButton.setOnClickListener(v -> listener.onAutoRotateToggled());
+        activity.findViewById(R.id.reset).setOnClickListener(v -> listener.onControlsReset());
+
+        bindSlider(brightness, BRIGHTNESS_MIN, pct -> {
+            showBrightness(pct);
+            listener.onBrightnessChanged(pct);
+        }, listener::onBrightnessCommitted);
+        bindSlider(contrast, CONTRAST_MIN, pct -> {
+            showContrast(pct);
+            listener.onContrastChanged(pct);
+        }, listener::onContrastCommitted);
+
+        syncControls(brightnessPct, contrastPct);
+        onConfigurationChanged(activity.getResources().getConfiguration());
+    }
+
+    private void bindSlider(SeekBar bar, int min, IntConsumer onChange, Runnable onCommit) {
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar b, int progress, boolean fromUser) {
+                if (fromUser) {
+                    onChange.accept(progress + min);
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar b) { }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar b) {
+                onCommit.run();
+            }
+        });
+    }
+
+    void onConfigurationChanged(Configuration config) {
+        float density = activity.getResources().getDisplayMetrics().density;
+        int widthDp = Math.min(PANEL_MAX_WIDTH_DP, config.screenWidthDp - 2 * PANEL_SIDE_MARGIN_DP);
+        ViewGroup.LayoutParams lp = panel.getLayoutParams();
+        lp.width = Math.round(widthDp * density);
+        panel.setLayoutParams(lp);
+    }
+
+    /* --- Picture state --- */
+
+    void showPicture(int width, int height, int fps) {
+        setText(sizeText, activity.getString(R.string.size, width, height));
+        setText(fpsText, activity.getString(R.string.fps, fps));
+        liveDot.setVisibility(View.VISIBLE);
+        placeholder.setVisibility(View.GONE);
+        setHasPicture(true);
+    }
+
+    /* The PC turned this monitor off: stay black like a real one. */
+    void showStandby() {
+        clearStats();
+        placeholder.setVisibility(View.GONE);
+        setHasPicture(true);
+    }
+
+    void showPlaceholder(int textRes) {
+        clearStats();
+        setText(placeholderText, textRes == 0 ? "" : activity.getString(textRes));
+        placeholder.setVisibility(View.VISIBLE);
+        setHasPicture(false);
+    }
+
+    private void clearStats() {
+        setText(sizeText, "");
+        setText(fpsText, "");
+        liveDot.setVisibility(View.INVISIBLE);
+    }
+
+    private void setHasPicture(boolean value) {
+        if (hasPicture == value) {
+            return;
+        }
+        hasPicture = value;
+        if (!value) {
+            setPanelVisible(true);
+        }
+        scheduleHide();
+    }
+
+    /* --- Panel visibility --- */
+
+    void togglePanel() {
+        setPanelVisible(!panelVisible || !hasPicture);
+        scheduleHide();
+    }
+
+    void onTouch(MotionEvent event) {
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            handler.removeCallbacks(hideRunnable);
+        } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            scheduleHide();
+        }
+    }
+
+    void cancelTimers() {
+        handler.removeCallbacks(hideRunnable);
+    }
+
+    void scheduleHide() {
+        handler.removeCallbacks(hideRunnable);
+        if (panelVisible && hasPicture && !busy) {
+            handler.postDelayed(hideRunnable, HIDE_DELAY_MS);
+        }
+    }
+
+    private void setPanelVisible(boolean visible) {
+        if (panelVisible == visible) {
+            return;
+        }
+        panelVisible = visible;
+        panel.animate().cancel();
+        if (visible) {
+            panel.setVisibility(View.VISIBLE);
+            panel.animate().alpha(1f).setDuration(FADE_MS).withEndAction(null);
+        } else {
+            /* GONE, not just transparent, so the picture gets a hardware layer to itself. */
+            panel.animate().alpha(0f).setDuration(FADE_MS)
+                    .withEndAction(() -> panel.setVisibility(View.GONE));
+        }
+    }
+
+    /* --- Control state --- */
+
+    void updateSelection(String mode, boolean autoRotate, String resolution) {
+        for (int i = 0; i < MODES.length; i++) {
+            activity.findViewById(MODE_IDS[i]).setSelected(MODES[i].equals(mode));
+        }
+        for (int i = 0; i < RESOLUTIONS.length; i++) {
+            activity.findViewById(RES_IDS[i]).setSelected(RESOLUTIONS[i].equals(resolution));
+        }
+        autoRotateButton.setSelected(autoRotate);
+    }
+
+    /* Block mode and resolution taps while the gadget is being reconfigured. */
+    void setBusy(boolean value) {
+        busy = value;
+        for (ViewGroup group : new ViewGroup[] {modes, resolutions}) {
+            group.setAlpha(value ? 0.5f : 1f);
+            for (int i = 0; i < group.getChildCount(); i++) {
+                group.getChildAt(i).setEnabled(!value);
             }
         }
+        scheduleHide();
     }
 
     void syncControls(int brightnessPct, int contrastPct) {
-        updateBrightnessLabel(brightnessPct);
-        if (seekBrightness != null) {
-            seekBrightness.setProgress((brightnessPct < 0) ? 45 : (brightnessPct - BRIGHTNESS_MIN));
+        brightness.setProgress((brightnessPct < 0 ? BRIGHTNESS_AUTO_THUMB : brightnessPct) - BRIGHTNESS_MIN);
+        contrast.setProgress(contrastPct - CONTRAST_MIN);
+        showBrightness(brightnessPct);
+        showContrast(contrastPct);
+    }
+
+    private void showBrightness(int pct) {
+        setText(brightnessValue, pct < 0
+                ? activity.getString(R.string.auto)
+                : activity.getString(R.string.percent, pct));
+    }
+
+    private void showContrast(int pct) {
+        setText(contrastValue, activity.getString(R.string.percent, pct));
+    }
+
+    /* Avoid relayout (and an extra composition over the picture) when nothing changed. */
+    private static void setText(TextView view, String text) {
+        if (!text.contentEquals(view.getText())) {
+            view.setText(text);
         }
-        updateContrastLabel(contrastPct);
-        if (seekContrast != null) {
-            seekContrast.setProgress(contrastPct - CONTRAST_MIN);
-        }
-    }
-
-    private TextView buildStatusBanner() {
-        TextView tv = new TextView(context);
-        tv.setTextColor(Color.WHITE);
-        tv.setBackgroundColor(0x99000000);
-        tv.setTextSize(13f);
-        tv.setSingleLine(true);
-        tv.setEllipsize(TextUtils.TruncateAt.END);
-        tv.setPadding(18, 12, 18, 12);
-        tv.setText("DL-165 USB Display — starting...");
-        return tv;
-    }
-
-    private Button makeTopButton(String label) {
-        Button btn = new Button(context);
-        btn.setText(label);
-        btn.setAllCaps(false);
-        btn.setTextSize(14f);
-        btn.setTextColor(Color.WHITE);
-        btn.setPadding(18, 14, 18, 14);
-        btn.setMinimumHeight(68);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(8, 0, 0, 0);
-        btn.setLayoutParams(lp);
-        return btn;
-    }
-
-    private Button makeModeButton(String label, final String cmd) {
-        Button btn = makeTopButton(label);
-        btn.setOnClickListener(v -> {
-            btn.setAlpha(0.6f);
-            listener.onModeCommand(cmd);
-        });
-        return btn;
-    }
-
-    private LinearLayout buildModeBar() {
-        /* Top-right compact USB mode & Auto-Rotate bar (fits cleanly in 1200 px portrait). */
-        LinearLayout bar = new LinearLayout(context);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        btnUdl  = makeModeButton("DL-165", "udl");
-        btnGud  = makeModeButton("GUD",    "gud");
-        btnTest = makeModeButton("Test",   "test");
-        btnAdb  = makeModeButton("ADB",    "adb");
-        btnAutoRot = makeTopButton("Auto-Rot");
-        btnAutoRot.setOnClickListener(v -> listener.onAutoRotateToggled());
-        bar.addView(btnUdl);
-        bar.addView(btnGud);
-        bar.addView(btnTest);
-        bar.addView(btnAdb);
-        bar.addView(btnAutoRot);
-        return bar;
-    }
-
-    private void updateBrightnessLabel(int pct) {
-        if (tvBrightnessVal != null) {
-            tvBrightnessVal.setText((pct < 0) ? "Auto" : (pct + "%"));
-        }
-    }
-
-    private void updateContrastLabel(int pct) {
-        if (tvContrastVal != null) {
-            tvContrastVal.setText(pct + "%");
-        }
-    }
-
-    private LinearLayout buildSliderRow(String labelText,
-                                        int maxProgress,
-                                        int initialProgress,
-                                        TextView valueOut,
-                                        SeekBar.OnSeekBarChangeListener seekListener) {
-        LinearLayout row = new LinearLayout(context);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        rowLp.setMargins(0, 6, 0, 6);
-        row.setLayoutParams(rowLp);
-
-        TextView label = new TextView(context);
-        label.setText(labelText);
-        label.setTextColor(Color.WHITE);
-        label.setTextSize(14f);
-        label.setWidth(140);
-        row.addView(label);
-
-        SeekBar bar = new SeekBar(context);
-        bar.setMax(maxProgress);
-        bar.setProgress(initialProgress);
-        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
-                380, LinearLayout.LayoutParams.WRAP_CONTENT);
-        barLp.setMargins(8, 0, 12, 0);
-        bar.setLayoutParams(barLp);
-        bar.setOnSeekBarChangeListener(seekListener);
-        row.addView(bar);
-
-        valueOut.setTextColor(Color.WHITE);
-        valueOut.setTextSize(14f);
-        valueOut.setGravity(Gravity.END);
-        valueOut.setWidth(84);
-        row.addView(valueOut);
-
-        if ("Brightness".equals(labelText)) {
-            seekBrightness = bar;
-        } else {
-            seekContrast = bar;
-        }
-        return row;
-    }
-
-    private LinearLayout buildResolutionRow() {
-        LinearLayout row = new LinearLayout(context);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        rowLp.setMargins(0, 12, 0, 0);
-        row.setLayoutParams(rowLp);
-
-        TextView label = new TextView(context);
-        label.setText("Resolution");
-        label.setTextColor(Color.WHITE);
-        label.setTextSize(14f);
-        label.setWidth(140);
-        row.addView(label);
-
-        for (int i = 0; i < RES_PRESETS.length; i++) {
-            final String preset = RES_PRESETS[i];
-            Button btn = new Button(context);
-            btn.setText(preset.replace("x", "×"));
-            btn.setAllCaps(false);
-            btn.setTextSize(13f);
-            btn.setTextColor(Color.WHITE);
-            btn.setPadding(16, 10, 16, 10);
-            btn.setMinimumHeight(56);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT);
-            lp.setMargins(8, 0, 0, 0);
-            btn.setLayoutParams(lp);
-            btn.setOnClickListener(v -> {
-                btn.setAlpha(0.6f);
-                listener.onResolutionSelected(preset);
-            });
-            resButtons[i] = btn;
-            row.addView(btn);
-        }
-        return row;
-    }
-
-    private LinearLayout buildControlsPanel(int initialBrightnessPct, int initialContrastPct) {
-        LinearLayout outer = new LinearLayout(context);
-        outer.setOrientation(LinearLayout.VERTICAL);
-        outer.setGravity(Gravity.CENTER_HORIZONTAL);
-        outer.setBackgroundColor(0xCC141414);
-        outer.setPadding(28, 16, 28, 16);
-        /* Consume touches so slider drags / preset taps do not dismiss the HUD. */
-        outer.setClickable(true);
-
-        LinearLayout panel = new LinearLayout(context);
-        panel.setOrientation(LinearLayout.HORIZONTAL);
-        panel.setGravity(Gravity.CENTER_VERTICAL);
-
-        LinearLayout sliders = new LinearLayout(context);
-        sliders.setOrientation(LinearLayout.VERTICAL);
-
-        tvBrightnessVal = new TextView(context);
-        int initBrightProgress = (initialBrightnessPct < 0)
-                ? 45
-                : (initialBrightnessPct - BRIGHTNESS_MIN);
-        sliders.addView(buildSliderRow(
-                "Brightness",
-                BRIGHTNESS_MAX - BRIGHTNESS_MIN,
-                initBrightProgress,
-                tvBrightnessVal,
-                new SeekBar.OnSeekBarChangeListener() {
-                    @Override
-                    public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
-                        if (!fromUser) return;
-                        int pct = progress + BRIGHTNESS_MIN;
-                        updateBrightnessLabel(pct);
-                        listener.onBrightnessChanged(pct);
-                    }
-
-                    @Override
-                    public void onStartTrackingTouch(SeekBar bar) { }
-
-                    @Override
-                    public void onStopTrackingTouch(SeekBar bar) {
-                        listener.onBrightnessCommitted();
-                    }
-                }));
-        updateBrightnessLabel(initialBrightnessPct);
-
-        tvContrastVal = new TextView(context);
-        int initContrastProgress = initialContrastPct - CONTRAST_MIN;
-        sliders.addView(buildSliderRow(
-                "Contrast",
-                CONTRAST_MAX - CONTRAST_MIN,
-                initContrastProgress,
-                tvContrastVal,
-                new SeekBar.OnSeekBarChangeListener() {
-                    @Override
-                    public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
-                        if (!fromUser) return;
-                        int pct = progress + CONTRAST_MIN;
-                        updateContrastLabel(pct);
-                        listener.onContrastChanged(pct);
-                    }
-
-                    @Override
-                    public void onStartTrackingTouch(SeekBar bar) { }
-
-                    @Override
-                    public void onStopTrackingTouch(SeekBar bar) {
-                        listener.onContrastCommitted();
-                    }
-                }));
-        updateContrastLabel(initialContrastPct);
-
-        panel.addView(sliders);
-
-        Button btnReset = new Button(context);
-        btnReset.setText("Reset");
-        btnReset.setAllCaps(false);
-        btnReset.setTextSize(14f);
-        btnReset.setTextColor(Color.WHITE);
-        btnReset.setBackgroundColor(0xAA2A2A2A);
-        btnReset.setPadding(24, 14, 24, 14);
-        btnReset.setMinimumHeight(64);
-        LinearLayout.LayoutParams resetLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        resetLp.setMargins(24, 0, 0, 0);
-        btnReset.setLayoutParams(resetLp);
-        btnReset.setOnClickListener(v -> listener.onControlsReset());
-        panel.addView(btnReset);
-
-        outer.addView(panel);
-        outer.addView(buildResolutionRow());
-        return outer;
     }
 }

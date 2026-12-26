@@ -33,22 +33,7 @@ for ABI in x86_64 arm64-v8a armeabi-v7a; do
   cp "${OUT_DIR}/native-${ABI}/libdl165_android.so" "${OUT_DIR}/apk_stage/lib/${ABI}/"
 done
 
-# 2. Compile Java Activity against Android API 30
-echo "==> Compiling Java sources..."
-javac --release 8 -encoding UTF-8 \
-  -classpath "${PLATFORM_JAR}" \
-  -d "${OUT_DIR}/classes" \
-  "${APP_DIR}"/src/com/firehd10/dl165/*.java
-
-# 3. Convert .class bytecode to Android DEX
-echo "==> Converting classes to DEX..."
-"${BUILD_TOOLS}/d8" \
-  --lib "${PLATFORM_JAR}" \
-  --min-api 26 \
-  --output "${OUT_DIR}/dex" \
-  $(find "${OUT_DIR}/classes" -name '*.class')
-
-# 4. Compile icon resources & package AndroidManifest.xml with aapt2
+# 2. Compile resources & package AndroidManifest.xml with aapt2
 echo "==> Compiling Android resources..."
 "${BUILD_TOOLS}/aapt2" compile --dir "${APP_DIR}/res" -o "${OUT_DIR}/res.zip"
 echo "==> Linking APK resources & manifest..."
@@ -57,8 +42,24 @@ echo "==> Linking APK resources & manifest..."
   --manifest "${APP_DIR}/AndroidManifest.xml" \
   --min-sdk-version 26 \
   --target-sdk-version 30 \
+  --java "${OUT_DIR}/gen" \
   -o "${OUT_DIR}/unsigned.apk" \
   "${OUT_DIR}/res.zip"
+
+# 3. Compile Java Activity against Android API 30
+echo "==> Compiling Java sources..."
+javac --release 8 -encoding UTF-8 \
+  -classpath "${PLATFORM_JAR}" \
+  -d "${OUT_DIR}/classes" \
+  "${APP_DIR}"/src/com/firehd10/dl165/*.java "${OUT_DIR}"/gen/com/firehd10/dl165/R.java
+
+# 4. Convert .class bytecode to Android DEX
+echo "==> Converting classes to DEX..."
+"${BUILD_TOOLS}/d8" \
+  --lib "${PLATFORM_JAR}" \
+  --min-api 26 \
+  --output "${OUT_DIR}/dex" \
+  $(find "${OUT_DIR}/classes" -name '*.class')
 
 # 5. Add classes.dex and native .so libraries into the APK (using Python's stdlib zipfile)
 cp "${OUT_DIR}/dex/classes.dex" "${OUT_DIR}/apk_stage/classes.dex"

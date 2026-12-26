@@ -15,7 +15,7 @@ This repository also ships **[`DL165Display.app`](macos-dl165-host/README.md)**,
 ## Features
 - **Dual USB display protocols** — DisplayLink DL-165 (`udl`) and Generic USB Display (`gud`) with LZ4 compression in a single daemon and Android app.
 - **Resolution presets & auto-rotation** — `1280×800`, `1600×900`, `1920×1080`, and `1920×1200`, with 4-way rotation and automatic portrait ↔ landscape EDID switching.
-- **On-screen HUD controls** — Brightness (`5%..100%` or `Auto`), Contrast (`50%..200%`), one-tap USB mode bar (**DL-165** / **GUD** / **Test** / **ADB**), and tap-to-hide fullscreen mode.
+- **On-screen control panel** — USB mode (**DisplayLink** / **GUD** / **Test** / **ADB**), resolution, brightness (`5%..100%` or `Auto`), contrast (`50%..200%`) and automatic rotation. Hides itself while a picture is shown; tap the picture to bring it back. English and Korean.
 - **Easy Android packaging** — Flashable **Magisk / KernelSU** module (`arm64-v8a` + `armeabi-v7a`, ConfigFS & `android_usb` auto-detect, SELinux Enforcing) plus a tri-ABI APK.
 - **Native macOS host app** — Single self-contained `.app` bundle with hotplug/rotation support, monochromatic template menu-bar icon, live FPS/MiB/s stats, and classic skeuomorphic CRT icon.
 
@@ -25,7 +25,7 @@ This repository also ships **[`DL165Display.app`](macos-dl165-host/README.md)**,
 1. Flash `usb-display-gadget-magisk-<version>.zip` in **Magisk** or **KernelSU** and reboot. *(Or build from source — see [TECHNICAL.md](TECHNICAL.md#building-from-source).)*
 2. Install `usb-display-gadget-<version>.apk` and open **DL-165 USB Display**.
 3. Tap **DL-165** (`17e9:02ee`) for Linux / Windows / macOS, or **GUD** (`1d50:614d`) for Linux `5.13+`.
-   - Use **Auto-Rot** for automatic portrait ↔ landscape switching, **Brightness/Contrast** sliders to tune the panel, and tap the display surface to hide/show the HUD.
+   - Tap the picture to show or hide the control panel. The button at its top right turns automatic portrait ↔ landscape switching on or off.
    - Tap **ADB** (`1949:0288`) at any time to switch back to normal USB debugging.
 
 ### 2. Connect to Linux or Windows 11

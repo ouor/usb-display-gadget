@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#101828</color>
+    <color name="panel">#F2121A29</color>
+    <color name="control">#FF243044</color>
+    <color name="accent">#FF17976F</color>
+    <color name="text">#FFEDF1F7</color>
+    <color name="text_dim">#FF9DA9BB</color>
+    <color name="live">#FF35D0A0</color>
 </resources>
