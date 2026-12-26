@@ -134,6 +134,7 @@ sudo ./scripts/teardown_dummy_gadget.sh
   - **GUD mode** requires **zero kernel patches** and works even in a composite USB config alongside ADB.
   - **DL-165 mode** also requires zero kernel patches when `FUNCTIONFS_ALL_CTRL_RECIP` is supported — just ensure `ffs.dl165` is bound so the Bulk OUT endpoint is assigned `EP 1 OUT`.
 - **Legacy kernels (`3.18` / `4.4` using `android_usb`):** Apply the equivalent EP0 forwarding patch from [kernel-suez/0001-usb-gadget-dl165-ep0-forwarding.patch](kernel-suez/0001-usb-gadget-dl165-ep0-forwarding.patch) for DL-165 mode (and check your UDC driver for deferred EP0 OUT / 16-bit QMU DMA limits).
+- **Modes above 1680x1050 on Windows (any kernel):** The Windows driver reads the `0x5F` descriptor only from the USB config descriptor, so FunctionFS has to accept it there: [kernel-suez/0003-usb-f_fs-displaylink-config-descriptor.patch](kernel-suez/0003-usb-f_fs-displaylink-config-descriptor.patch). `dl165d` falls back to leaving it out on other kernels.
 - **Fire HD 8 2016 (`giza`, `4.9.337`, ConfigFS; DL-165 mode verified on LineageOS 18.1 with Windows 11):** Apply [kernel-giza/0001-usb-gadget-displaylink-descriptor.patch](kernel-giza/0001-usb-gadget-displaylink-descriptor.patch) so `composite.c` forwards the DisplayLink `0x5F` descriptor to FunctionFS. No EP0 patch should be needed.
 
 ## Development Milestones
@@ -167,4 +168,6 @@ sudo ./scripts/teardown_dummy_gadget.sh
 - [REFACTORING_REPORT.md](REFACTORING_REPORT.md) — Summary of the modularization refactor across `core/`, `daemon/`, JNI, and Android UI.
 - [Dockerfile](Dockerfile) — Portable multi-stage OCI build/test environment (`core-dev`, `android-dev`, `android-build`, `kernel-dev`) compatible with **Podman** and **Docker**.
 - [kernel-suez/0001-usb-gadget-dl165-ep0-forwarding.patch](kernel-suez/0001-usb-gadget-dl165-ep0-forwarding.patch) — Minimal 3-file patch for legacy `suez` `3.18.140+` kernels.
+- [kernel-suez/0002-usb-mu3d-pullup-while-suspended.patch](kernel-suez/0002-usb-mu3d-pullup-while-suspended.patch) — Lets the host notice a mode switch after a bus suspend, without a replug.
+- [kernel-suez/0003-usb-f_fs-displaylink-config-descriptor.patch](kernel-suez/0003-usb-f_fs-displaylink-config-descriptor.patch) — Allows modes up to 1920x1200 on Windows.
 - [kernel-giza/0001-usb-gadget-displaylink-descriptor.patch](kernel-giza/0001-usb-gadget-displaylink-descriptor.patch) — One-hunk patch for `giza` `4.9.337` kernels.
