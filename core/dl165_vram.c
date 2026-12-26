@@ -268,7 +268,7 @@ void dl165_proto_init(dl165_proto_t *proto, dl165_fb_t *fb,
 {
     memset(proto, 0, sizeof(*proto));
     proto->fb = fb;
-    proto->sku_pixel_limit = 2500000U; /* Covers up to 1920x1200 (2,304,000 px) */
+    proto->sku_pixel_limit = DL165_MAX_AREA;
     proto->state = PARSE_WAIT_PREFIX;
     proto->last_flipped_base16 = 0U;
     proto->vram = calloc(1U, DL165_VRAM_SIZE);

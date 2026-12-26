@@ -38,12 +38,14 @@ int ffs_write_sysfs(const char *path, const char *value);
 /*
  * Open `<ffs_dir>/ep0`, register USB FunctionFS descriptors and strings
  * (with automatic V2+ALL_CTRL_RECIP -> V2 FS+HS -> V1 fallback), and open
- * `<ffs_dir>/ep1` created by the kernel.
+ * `<ffs_dir>/ep1` created by the kernel. `*out_vendor_desc` tells whether the
+ * kernel took the DisplayLink 0x5F descriptor (never offered in GUD mode).
  * Returns 0 on success, -1 on error.
  */
 int ffs_open_and_register(const char *ffs_dir, bool is_gud_mode,
                           int *out_ep0_fd, int *out_ep1_fd,
-                          char *out_ep1_path, size_t ep1_path_cap);
+                          char *out_ep1_path, size_t ep1_path_cap,
+                          bool *out_vendor_desc);
 
 /*
  * Reopen `ep1` after ESHUTDOWN/ENODEV so FunctionFS clears any sticky

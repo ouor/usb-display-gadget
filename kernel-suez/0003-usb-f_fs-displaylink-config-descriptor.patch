@@ -1,0 +1,19 @@
+FunctionFS: accept the DisplayLink vendor descriptor (type 0x5F) in the
+interface descriptors.
+
+The Windows driver never asks for it with GET_DESCRIPTOR. It only looks for it
+in the configuration descriptor, and without it caps the display at 1680x1050.
+
+--- a/drivers/usb/gadget/f_fs.c
++++ b/drivers/usb/gadget/f_fs.c
+@@ -1817,6 +1817,10 @@
+ 		return -EINVAL;
+ 
+ 	default:
++		/* DisplayLink vendor descriptor: Windows reads it from the config */
++		if (_ds->bDescriptorType == 0x5f)
++			return length;
++
+ 		/* We should never be here */
+ 		pr_vdebug("unknown descriptor: %d\n", _ds->bDescriptorType);
+ 		return -EINVAL;

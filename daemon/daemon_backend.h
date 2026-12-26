@@ -28,6 +28,7 @@ typedef struct {
     uint16_t                     width;
     uint16_t                     height;
     bool                         verbose;
+    bool                         vendor_desc; /* 0x5F is in the USB config descriptor */
     const char                  *udc_file;    /* May be NULL */
     const char                  *udc_name;    /* May be NULL */
     void                       (*show_app)(void); /* Bring the receiver app to the front */

@@ -27,12 +27,11 @@ static inline void put_le32_bytes(uint8_t out[4], uint32_t v)
  * Build the 26-byte DisplayLink vendor firmware descriptor (type 0x5F).
  *
  * Includes the 3 TLV keys recognized by Windows DisplayLink 11.x and Linux `udl`:
- *   - 0x0200 MaxArea   (proto->sku_pixel_limit = 2,500,000 px)
+ *   - 0x0200 MaxArea   (DL165_MAX_AREA = 2,500,000 px)
  *   - 0x0201 MaxWidth  (DL165_MAX_WIDTH = 2048 px)
  *   - 0x0202 MaxHeight (DL165_MAX_HEIGHT = 2048 px, allows portrait modes)
  */
-static void build_vendor_desc(const dl165_proto_t *proto,
-                              uint8_t desc[DL165_VENDOR_DESC_SIZE])
+void dl165_build_vendor_desc(uint32_t max_area, uint8_t desc[DL165_VENDOR_DESC_SIZE])
 {
     desc[0] = DL165_VENDOR_DESC_SIZE;
     desc[1] = DL165_DESC_TYPE_VENDOR;
@@ -44,7 +43,7 @@ static void build_vendor_desc(const dl165_proto_t *proto,
     desc[5] = 0x00U;
     desc[6] = 0x02U;
     desc[7] = 0x04U;
-    put_le32_bytes(&desc[8], proto->sku_pixel_limit);
+    put_le32_bytes(&desc[8], max_area);
 
     /* TLV 2: MaxWidth (0x0201) */
     desc[12] = 0x01U;
@@ -100,7 +99,7 @@ int dl165_proto_handle_ep0(dl165_proto_t *proto,
     if (is_in && req_type == 0U && bRequest == DL165_USB_REQ_GET_DESCRIPTOR &&
         ((wValue >> 8) == DL165_DESC_TYPE_VENDOR)) {
         uint8_t desc[DL165_VENDOR_DESC_SIZE];
-        build_vendor_desc(proto, desc);
+        dl165_build_vendor_desc(proto->sku_pixel_limit, desc);
 
         size_t n = sizeof(desc);
         if (n > wLength) n = wLength;
@@ -186,7 +185,7 @@ int dl165_proto_handle_ep0(dl165_proto_t *proto,
      */
     if (is_in && req_type == 2U && bRequest == DL165_USB_REQ_DESC_VERIFY) {
         uint8_t desc[DL165_VENDOR_DESC_SIZE];
-        build_vendor_desc(proto, desc);
+        dl165_build_vendor_desc(proto->sku_pixel_limit, desc);
         uint32_t csum = compute_vendor_desc_checksum(&desc[2], sizeof(desc) - 2U);
         uint8_t reply[4];
         put_le32_bytes(reply, csum);
@@ -205,10 +204,13 @@ int dl165_proto_handle_ep0(dl165_proto_t *proto,
      *      bits 29..28 = 11 (Standalone boot)
      *      bits 18..16 = current blanking mode (`regs[0x1F] & 0x07`)
      *      bits 15..12 = 0x5 (expected by Windows DisplayLink 11.x)
-     *      bit  0      = 0 (no reconfiguration required)
+     *      bit  0      = 1 when the 0x5F descriptor is in the USB config, so
+     *                    the host applies it (Windows never asks for it over
+     *                    EP0, and stops at 1680x1050 without it)
      */
     if (is_in && req_type == 2U && bRequest == DL165_USB_REQ_GET_STATUS) {
         uint32_t status = 0xF0005000U |
+                          (proto->vendor_desc_in_config ? 1U : 0U) |
                           (((uint32_t)proto->regs[DL165_REG_BLANKMODE] & 0x07U) << 16);
         uint8_t reply[4];
         put_le32_bytes(reply, status);

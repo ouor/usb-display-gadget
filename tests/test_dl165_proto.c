@@ -112,6 +112,12 @@ static void test_ep0_control_requests(void)
                       ((uint32_t)buf[3] << 24);
     assert(status == 0xF0005000U);
 
+    /* 5b. Bit 0 tells the host that the 0x5F descriptor is in the USB config. */
+    proto.vendor_desc_in_config = true;
+    sr = dl165_proto_handle_ep0(&proto, 0xC0, 0x06, 0x0000, 0x0000, 4, buf, sizeof(buf));
+    assert(sr == 4 && buf[0] == 0x01U);
+    proto.vendor_desc_in_config = false;
+
     /* 6. RAM write/read on non-register window (0xC41F) and register window (0xC31F). */
     uint8_t scratch_val = 0x5AU;
     assert(dl165_proto_handle_ep0(&proto, 0x40, 0x03, 0x0000, 0xC41F, 1, buf, sizeof(buf)) == 0);

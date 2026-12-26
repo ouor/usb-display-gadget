@@ -84,6 +84,9 @@
 /* Maximum Huffman decompression table entries (standard Windows table = 512). */
 #define DL165_HUFF_MAX_ENTRIES        512U
 
+/* Most pixels one mode may have: covers 1920x1200 (2,304,000 px). */
+#define DL165_MAX_AREA          2500000U
+
 /* Packed size of the 0x5F vendor firmware descriptor (with MaxArea/MaxWidth/MaxHeight). */
 #define DL165_VENDOR_DESC_SIZE        26U
 
@@ -188,6 +191,7 @@ typedef struct {
     dl165_fb_t *fb;                        /* Target RGB565 framebuffer */
     uint8_t     edid[DL165_EDID_SIZE];     /* 128-byte monitor EDID */
     uint32_t    sku_pixel_limit;           /* Max pixels advertised in vendor desc */
+    bool        vendor_desc_in_config;     /* Host can find 0x5F in the config descriptor */
     bool        channel_selected;          /* True after EP0 0x12 handshake */
 
     /* Shadow copy of all 256 DisplayLink registers (0x00..0xFF). */
@@ -246,6 +250,9 @@ void dl165_proto_init(dl165_proto_t *proto, dl165_fb_t *fb,
 
 /* Release resources owned by `proto` (virtual VRAM shadow and decode tables). */
 void dl165_proto_destroy(dl165_proto_t *proto);
+
+/* Build the 0x5F vendor firmware descriptor (also embedded in the USB config). */
+void dl165_build_vendor_desc(uint32_t max_area, uint8_t desc[DL165_VENDOR_DESC_SIZE]);
 
 /*
  * Handle a USB EP0 control request from the host.

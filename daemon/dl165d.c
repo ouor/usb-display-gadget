@@ -297,8 +297,10 @@ int main(int argc, char **argv)
     int ep0_fd = -1;
     int ep1_fd = -1;
     char ep1_path[256];
+    bool vendor_desc = false;
     if (ffs_open_and_register(opts.ffs_dir, opts.is_gud_mode,
-                              &ep0_fd, &ep1_fd, ep1_path, sizeof(ep1_path)) != 0) {
+                              &ep0_fd, &ep1_fd, ep1_path, sizeof(ep1_path),
+                              &vendor_desc) != 0) {
         daemon_shm_destroy(shm);
         return 1;
     }
@@ -323,6 +325,7 @@ int main(int argc, char **argv)
         .width    = opts.width,
         .height   = opts.height,
         .verbose  = opts.verbose,
+        .vendor_desc = vendor_desc,
         .udc_file = opts.udc_file,
         .udc_name = opts.udc_name,
         .show_app = show_app,

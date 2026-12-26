@@ -122,8 +122,15 @@ int dl165_edid_generate(uint8_t out_edid[DL165_EDID_SIZE],
     out_edid[10] = 0x65;
     out_edid[11] = 0x01;
 
-    /* Serial number: 1. */
-    out_edid[12] = 0x01;
+    /*
+     * Serial number: the preferred mode. Windows restores the last resolution
+     * it used with a monitor, so one serial for all modes would leave the PC on
+     * the old one after another is picked on the tablet.
+     */
+    out_edid[12] = (uint8_t)(width & 0xFFU);
+    out_edid[13] = (uint8_t)(width >> 8);
+    out_edid[14] = (uint8_t)(height & 0xFFU);
+    out_edid[15] = (uint8_t)(height >> 8);
 
     /* Manufacture week 1, year 2026 (2026 - 1990 = 36). */
     out_edid[16] = 1;

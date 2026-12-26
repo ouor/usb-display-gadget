@@ -349,6 +349,7 @@ static void dl165_on_disconnect(daemon_backend_t *self, bool suspended)
          */
         dl165_proto_destroy(&be->proto);
         dl165_proto_init(&be->proto, be->env.fb, be->env.width, be->env.height, 60);
+        be->proto.vendor_desc_in_config = be->env.vendor_desc;
         be->env.fb->blanked = true;
         be->vram_stale = false;
         tcp_bridge_drop_client(be->env.bridge);
@@ -414,5 +415,6 @@ daemon_backend_t *daemon_backend_dl165_create(const daemon_env_t *env)
     pthread_mutex_init(&be->ep1_lock, NULL);
     pthread_mutex_init(&be->stream_lock, NULL);
     dl165_proto_init(&be->proto, env->fb, env->width, env->height, 60);
+    be->proto.vendor_desc_in_config = env->vendor_desc;
     return &be->base;
 }
