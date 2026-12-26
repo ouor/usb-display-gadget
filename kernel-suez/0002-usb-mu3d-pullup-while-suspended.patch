@@ -1,0 +1,33 @@
+mu3d: move the D+ pullup while the bus is suspended.
+
+musb_gadget_pullup() only saved the request while is_active was 0. A bus
+suspend clears is_active as well, so after one the gadget could be unbound and
+rebound without the host ever seeing a disconnect: USB ADB stayed "offline" and
+a display mode never enumerated until the cable was replugged.
+
+--- a/drivers/misc/mediatek/ssusb/mu3d/musb_core.c
++++ b/drivers/misc/mediatek/ssusb/mu3d/musb_core.c
+@@ -586,6 +586,7 @@
+ 	/*Added by M */
+ 	gadget_stop(musb);
+ 	musb->is_active = 0;
++	musb->is_suspended = 0;
+ 	/*Added by M */
+ 
+ 	dev_dbg(musb->controller, "HDRC disabled\n");
+--- a/drivers/misc/mediatek/ssusb/mu3d/musb_gadget.c
++++ b/drivers/misc/mediatek/ssusb/mu3d/musb_gadget.c
+@@ -1297,7 +1297,12 @@
+ 	mu3d_dbg(K_INFO, "%s (on-%d)\n", __func__, is_on);
+ 
+ 	is_on = !!is_on;
+-	if (musb->is_active == 0) {
++	/*
++	 * A bus suspend clears is_active too, but the cable is still in and
++	 * musb_start() will not run again. The host only notices a changed
++	 * gadget if the pullup really moves, so do not just save it then.
++	 */
++	if (musb->is_active == 0 && !musb->is_suspended) {
+ 		/* save it for musb_start() to process the request */
+ 		musb->softconnect = is_on;
+ 		mu3d_dbg(K_INFO, "mu3d gadget is inactive(pullup %s)!!\n", is_on ? "on" : "off");
