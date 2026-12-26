@@ -7,7 +7,7 @@
  *   `su` on every tap, `init` or a Magisk/KernelSU `service.sh` launches this
  *   small (~12 KB) root daemon on boot.
  *
- *   It does NOT change USB on boot — it sleeps in `accept()` on loopback
+ *   It does not change USB by itself — it sleeps in `accept()` on loopback
  *   `127.0.0.1:5566` (0% CPU while idle) and accepts fixed allowlisted commands
  *   from `com.firehd10.dl165`:
  *     - "udl"              -> switch USB to DisplayLink DL-165 (`17e9:02ee`)

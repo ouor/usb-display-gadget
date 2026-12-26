@@ -34,7 +34,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
     }
 
     /* Native JNI methods implemented in android-app/jni/jni_bridge.c. */
-    private native void nativeStart(Surface surface, String host, int port);
+    private native void nativeStart(String host, int port);
+    private native void nativeSetSurface(Surface surface);
     private native void nativeStop();
     private native String nativeGetStatus();
     private native void nativeSetContrast(int percent);
@@ -100,7 +101,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
             case "live":
                 hud.showPicture(Integer.parseInt(parts[1]), Integer.parseInt(parts[2]),
                         Integer.parseInt(parts[3]));
-                break;
+                setKeepScreenOn(true);
+                return;
             case "standby":
                 hud.showStandby();
                 break;
@@ -118,6 +120,16 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
                     hud.showPlaceholder(0);
                 }
                 break;
+        }
+        setKeepScreenOn(false);
+    }
+
+    /* Like a real monitor, stay lit only while the PC provides a picture. */
+    private void setKeepScreenOn(boolean on) {
+        if (on) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
     }
 
@@ -196,9 +208,6 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        /* Keep the tablet screen awake while acting as an external monitor. */
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         autoRotate = prefs.getBoolean(PREF_AUTO_ROTATE, true);
         brightnessPct = prefs.getInt(PREF_BRIGHTNESS_PCT, -1);
@@ -210,6 +219,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
         nativeSetContrast(contrastPct);
 
         ctlClient = new CtlClient(DEFAULT_HOST, CTL_PORT, uiHandler);
+
+        /* Keeps receiving while the screen is off, so the picture is there when it wakes. */
+        nativeStart(DEFAULT_HOST, STREAM_PORT);
 
         setContentView(R.layout.main);
         ((SurfaceView) findViewById(R.id.surface)).getHolder().addCallback(this);
@@ -268,6 +280,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
         uiHandler.removeCallbacks(statusPoller);
         uiHandler.removeCallbacks(orientSyncRunnable);
         ctlClient.shutdown();
+        nativeStop();
         super.onDestroy();
     }
 
@@ -345,7 +358,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
 
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
-        nativeStart(holder.getSurface(), DEFAULT_HOST, STREAM_PORT);
+        nativeSetSurface(holder.getSurface());
     }
 
     @Override
@@ -356,6 +369,6 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Hu
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
-        nativeStop();
+        nativeSetSurface(null);
     }
 }

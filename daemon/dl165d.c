@@ -12,19 +12,22 @@
  *   dl165d --demo                                # Animated RGB565 test pattern
  *   dl165d [--proto dl165|gud] --ffs /dev/usb-ffs/dl165 \
  *          [--udc-file PATH --udc UDC_NAME] [--tcp-port PORT] \
- *          [--width W] [--height H] [--verbose]
+ *          [--width W] [--height H] [--on-connect SCRIPT] [--verbose]
  */
 
 #define _POSIX_C_SOURCE 200809L
 
 #include <errno.h>
 #include <linux/usb/functionfs.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/types.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -80,6 +83,33 @@ static int run_demo_mode(dl165_shm_t *shm, dl165_fb_t *fb)
     return 0;
 }
 
+/* Script run as `sh SCRIPT show` whenever the host starts using the display. */
+static const char *g_on_connect = NULL;
+
+static void show_app(void)
+{
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static pid_t child = -1;
+    if (!g_on_connect) {
+        return;
+    }
+    pthread_mutex_lock(&lock);
+    if (child > 0 && waitpid(child, NULL, WNOHANG) == 0) {
+        pthread_mutex_unlock(&lock); /* Previous launch still in progress. */
+        return;
+    }
+    child = fork();
+    if (child == 0) {
+        /* An inherited ep0/ep1 would keep FunctionFS busy after dl165d exits. */
+        for (int fd = 3; fd < 256; fd++) {
+            close(fd);
+        }
+        execl("/system/bin/sh", "sh", g_on_connect, "show", (char *)NULL);
+        _exit(127);
+    }
+    pthread_mutex_unlock(&lock);
+}
+
 typedef struct {
     bool        demo_mode;
     bool        verbose;
@@ -97,7 +127,7 @@ static void print_usage(const char *prog)
     fprintf(stderr,
             "Usage:\n"
             "  %s --demo [--width W] [--height H]\n"
-            "  %s [--proto dl165|gud] --ffs /dev/usb-ffs/dl165 [--udc-file PATH --udc UDC_NAME] [--tcp-port PORT] [--width W] [--height H] [--verbose]\n",
+            "  %s [--proto dl165|gud] --ffs /dev/usb-ffs/dl165 [--udc-file PATH --udc UDC_NAME] [--tcp-port PORT] [--width W] [--height H] [--on-connect SCRIPT] [--verbose]\n",
             prog, prog);
 }
 
@@ -137,6 +167,8 @@ static int parse_args(int argc, char **argv, daemon_opts_t *opts)
             opts->udc_name = argv[++i];
         } else if (strcmp(argv[i], "--tcp-port") == 0 && i + 1 < argc) {
             opts->tcp_port = (uint16_t)atoi(argv[++i]);
+        } else if (strcmp(argv[i], "--on-connect") == 0 && i + 1 < argc) {
+            g_on_connect = argv[++i];
         } else if (strcmp(argv[i], "--width") == 0 && i + 1 < argc) {
             opts->width = (uint16_t)atoi(argv[++i]);
         } else if (strcmp(argv[i], "--height") == 0 && i + 1 < argc) {
@@ -194,10 +226,15 @@ static void run_ep0_event_loop(int ep0_fd, daemon_backend_t *backend)
             if (backend->ops->on_enable) {
                 backend->ops->on_enable(backend);
             }
+            show_app();
             break;
 
         case FUNCTIONFS_RESUME:
             fprintf(stderr, "[dl165d] USB event: RESUME\n");
+            if (backend->ops->on_resume) {
+                backend->ops->on_resume(backend);
+            }
+            show_app();
             break;
 
         case FUNCTIONFS_SETUP:
@@ -264,6 +301,9 @@ int main(int argc, char **argv)
         .width    = opts.width,
         .height   = opts.height,
         .verbose  = opts.verbose,
+        .udc_file = opts.udc_file,
+        .udc_name = opts.udc_name,
+        .show_app = show_app,
         .running  = &g_running,
     };
     daemon_backend_t *backend = opts.is_gud_mode

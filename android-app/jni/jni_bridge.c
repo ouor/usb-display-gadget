@@ -126,6 +126,9 @@ static void *receiver_thread_main(void *arg)
         if (probe[0] == 'G' && probe[1] == 'U' && probe[2] == 'D' && probe[3] == '1') {
             stream_run_gud_session(sock, probe, &fb, &host);
         } else {
+            /* The daemon replays its complete state, so start from a clean one. */
+            dl165_proto_destroy(&proto);
+            dl165_proto_init(&proto, &fb, 1280, 800, 60);
             stream_run_dl165_session(sock, probe, &proto, &fb, rx_buf, rx_cap, &host);
         }
 
@@ -150,7 +153,7 @@ static void *receiver_thread_main(void *arg)
 
 JNIEXPORT void JNICALL
 Java_com_firehd10_dl165_MainActivity_nativeStart(JNIEnv *env, jobject thiz,
-                                                 jobject surface, jstring host_j, jint port)
+                                                 jstring host_j, jint port)
 {
     (void)thiz;
     ensure_renderer_inited();
@@ -160,13 +163,6 @@ Java_com_firehd10_dl165_MainActivity_nativeStart(JNIEnv *env, jobject thiz,
         g_state.running = false;
         pthread_join(g_state.thread, NULL);
         g_state.thread_started = false;
-    }
-
-    ANativeWindow *win = ANativeWindow_fromSurface(env, surface);
-    surface_renderer_set_window(&g_state.renderer, win);
-    if (!win) {
-        LOGE("ANativeWindow_fromSurface returned NULL");
-        return;
     }
 
     const char *host_utf = (*env)->GetStringUTFChars(env, host_j, NULL);
@@ -196,8 +192,18 @@ Java_com_firehd10_dl165_MainActivity_nativeStop(JNIEnv *env, jobject thiz)
         pthread_join(g_state.thread, NULL);
         g_state.thread_started = false;
     }
-    if (g_state.renderer_inited) {
-        surface_renderer_set_window(&g_state.renderer, NULL);
+}
+
+/* Attach the surface to draw on, or detach it with NULL. Decoding goes on without one. */
+JNIEXPORT void JNICALL
+Java_com_firehd10_dl165_MainActivity_nativeSetSurface(JNIEnv *env, jobject thiz, jobject surface)
+{
+    (void)thiz;
+    ensure_renderer_inited();
+    ANativeWindow *win = surface ? ANativeWindow_fromSurface(env, surface) : NULL;
+    surface_renderer_set_window(&g_state.renderer, win);
+    if (win) {
+        surface_renderer_request_redraw(&g_state.renderer);
     }
 }
 

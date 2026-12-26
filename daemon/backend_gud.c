@@ -447,6 +447,7 @@ static const daemon_backend_ops_t g_gud_ops = {
     .start            = gud_start,
     .on_setup         = gud_on_setup,
     .on_enable        = NULL,
+    .on_resume        = NULL,
     .on_disconnect    = gud_on_disconnect,
     .notify_shutdown  = gud_notify_shutdown,
     .stop_and_destroy = gud_stop_and_destroy,

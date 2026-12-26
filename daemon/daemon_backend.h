@@ -28,6 +28,9 @@ typedef struct {
     uint16_t                     width;
     uint16_t                     height;
     bool                         verbose;
+    const char                  *udc_file;    /* May be NULL */
+    const char                  *udc_name;    /* May be NULL */
+    void                       (*show_app)(void); /* Bring the receiver app to the front */
     const volatile sig_atomic_t *running;
 } daemon_env_t;
 
@@ -42,6 +45,9 @@ typedef struct {
 
     /* Optional hook called on `FUNCTIONFS_ENABLE`. */
     void (*on_enable)(daemon_backend_t *self);
+
+    /* Optional hook called on `FUNCTIONFS_RESUME`. */
+    void (*on_resume)(daemon_backend_t *self);
 
     /* Called on `FUNCTIONFS_UNBIND`, `DISABLE`, or `SUSPEND` to clear screen. */
     void (*on_disconnect)(daemon_backend_t *self);

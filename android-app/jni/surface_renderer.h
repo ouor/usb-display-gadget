@@ -17,6 +17,7 @@
 
 typedef struct {
     pthread_mutex_t lock;
+    pthread_mutex_t window_lock; /* Held while presenting, so the window outlives the frame */
     ANativeWindow  *window;
     uint32_t        cur_win_w;
     uint32_t        cur_win_h;

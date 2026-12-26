@@ -1,6 +1,7 @@
 #!/system/bin/sh
 # Boot-time launcher for dl165_ctl_srv (Magisk / KernelSU).
-# Sleeps on loopback 127.0.0.1:5566 (0% idle CPU) and does NOT alter USB on boot.
+# Sleeps on loopback 127.0.0.1:5566 (0% idle CPU). If a display mode was active
+# before the reboot it is started again; otherwise USB is left alone.
 MODDIR="${0%/*}"
 
 # Wait until Android finishes booting before starting the control helper.
@@ -16,3 +17,5 @@ fi
 nohup "${MODDIR}/bin/dl165_ctl_srv" \
     --script "${MODDIR}/bin/dl165_ctl.sh" \
     </dev/null >/data/local/tmp/dl165_ctl_srv.log 2>&1 &
+
+"${MODDIR}/bin/dl165_ctl.sh" boot

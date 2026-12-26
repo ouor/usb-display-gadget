@@ -17,6 +17,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "dl165_proto.h"
 #include "framebuffer.h"
 
 typedef struct {
@@ -39,7 +40,17 @@ int tcp_bridge_init(tcp_bridge_t *br, uint16_t port, bool is_gud_mode,
 /* Close client/listener sockets and destroy internal lock. */
 void tcp_bridge_close(tcp_bridge_t *br);
 
-/* Non-blocking accept; replays current mode (and cached Huffman table) on connect. */
+/*
+ * DL-165: non-blocking accept that hands the new client everything `proto` has
+ * decoded so far (mode, Huffman table, VRAM). Call only between commands, i.e.
+ * while `proto` is idle. Returns true if a client connected.
+ */
+bool tcp_bridge_accept_dl165(tcp_bridge_t *br, const dl165_proto_t *proto);
+
+/* Forget a client that closed its end, so the next one can be accepted. */
+void tcp_bridge_drop_closed_client(tcp_bridge_t *br);
+
+/* GUD: non-blocking accept; replays the current mode on connect. */
 void tcp_bridge_poll_accept(tcp_bridge_t *br, const dl165_fb_t *fb);
 
 /* Return true if a receiver client is currently connected. */

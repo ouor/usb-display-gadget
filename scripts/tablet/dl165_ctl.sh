@@ -10,6 +10,8 @@
 #   dl165_ctl.sh adb              # Stop dl165d and restore stock USB ADB
 #   dl165_ctl.sh orient_landscape # Set landscape EDID (restarts daemon if active)
 #   dl165_ctl.sh orient_portrait  # Set portrait EDID (restarts daemon if active)
+#   dl165_ctl.sh boot             # Return to the display mode used before the reboot
+#   dl165_ctl.sh show             # Wake the screen and open the receiver app
 #   dl165_ctl.sh res_1280x800     # Set 1280x800 preferred resolution
 #   dl165_ctl.sh res_1600x900     # Set 1600x900 preferred resolution
 #   dl165_ctl.sh res_1920x1080    # Set 1920x1080 preferred resolution
@@ -30,6 +32,7 @@ ORIENT_FILE="/data/local/tmp/dl165_orient"
 RUN_ORIENT_FILE="/data/local/tmp/dl165_running_orient"
 RES_FILE="/data/local/tmp/dl165_res"
 RUN_RES_FILE="/data/local/tmp/dl165_running_res"
+MODE_FILE="/data/local/tmp/dl165_mode"
 ORIG_VID_FILE="/data/local/tmp/dl165_orig_vid"
 ORIG_PID_FILE="/data/local/tmp/dl165_orig_pid"
 
@@ -227,6 +230,7 @@ start_gadget_configfs() {
         --tcp-port 5565 \
         --width "${W}" \
         --height "${H}" \
+        --on-connect "${SCRIPT_DIR}/dl165_ctl.sh" \
         </dev/null >"${LOG}" 2>&1 &
     echo "${ORIENT}" > "${RUN_ORIENT_FILE}"
     echo "${RES}" > "${RUN_RES_FILE}"
@@ -287,6 +291,7 @@ start_gadget_android_usb() {
         --tcp-port 5565 \
         --width "${W}" \
         --height "${H}" \
+        --on-connect "${SCRIPT_DIR}/dl165_ctl.sh" \
         </dev/null >"${LOG}" 2>&1 &
     echo "${ORIENT}" > "${RUN_ORIENT_FILE}"
     echo "${RES}" > "${RUN_RES_FILE}"
@@ -346,11 +351,31 @@ apply_resolution() {
     restart_active_mode
 }
 
+start_mode() {
+    # Remembered only after it worked: a mode that hangs the tablet is not retried at boot.
+    rm -f "${MODE_FILE}"
+    case "$1" in
+        udl) start_gadget "17e9" "02ee" "dl165" "DisplayLink" "FireHD10-DL165" ;;
+        gud) start_gadget "1d50" "614d" "gud"   "FireHD10"    "FireHD10-GUD" ;;
+    esac
+    echo "$1" > "${MODE_FILE}"
+}
+
 case "${MODE}" in
-    udl)              start_gadget "17e9" "02ee" "dl165" "DisplayLink" "FireHD10-DL165" ;;
-    gud)              start_gadget "1d50" "614d" "gud"   "FireHD10"    "FireHD10-GUD" ;;
+    udl|gud)          start_mode "${MODE}" ;;
+    boot)
+        SAVED="$(cat "${MODE_FILE}" 2>/dev/null || true)"
+        case "${SAVED}" in
+            udl|gud) start_mode "${SAVED}" ;;
+        esac
+        ;;
+    show)
+        input keyevent KEYCODE_WAKEUP
+        am start -n com.firehd10.dl165/.MainActivity >/dev/null
+        ;;
     test)             start_gadget "1d6b" "0165" "dl165" "DisplayLink" "FireHD10-DL165" ;;
     adb)
+        rm -f "${MODE_FILE}"
         if [ "${USB_BACKEND}" = "configfs" ]; then
             stop_restore_adb_configfs
         else
@@ -364,7 +389,7 @@ case "${MODE}" in
     res_1920x1080)    apply_resolution "1920x1080" ;;
     res_1920x1200)    apply_resolution "1920x1200" ;;
     *)
-        echo "Usage: $0 {udl|gud|test|adb|orient_landscape|orient_portrait|res_1280x800|res_1600x900|res_1920x1080|res_1920x1200}" >&2
+        echo "Usage: $0 {udl|gud|test|adb|boot|show|orient_landscape|orient_portrait|res_1280x800|res_1600x900|res_1920x1080|res_1920x1200}" >&2
         exit 1
         ;;
 esac

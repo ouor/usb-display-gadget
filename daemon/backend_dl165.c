@@ -31,6 +31,11 @@ typedef struct {
     int              ep1_fd;
     pthread_t        ep1_tid;
     bool             ep1_started;
+    pthread_t        accept_tid;
+    bool             accept_started;
+    pthread_mutex_t  stream_lock;   /* Guards `proto`, the flags below and stream order */
+    bool             configured;    /* The host is using the display */
+    bool             vram_stale;    /* `proto` missed pixels that went to a client */
 } dl165_backend_t;
 
 static inline bool is_running(const dl165_backend_t *be)
@@ -69,8 +74,6 @@ static void *ep1_reader_thread(void *arg)
     uint64_t prev_unknown = 0U;
 
     while (is_running(be)) {
-        tcp_bridge_poll_accept(be->env.bridge, be->env.fb);
-
         pthread_mutex_lock(&be->ep1_lock);
         int fd = be->ep1_fd;
         pthread_mutex_unlock(&be->ep1_lock);
@@ -126,8 +129,9 @@ static void *ep1_reader_thread(void *arg)
             verbose_pkts_logged++;
         }
 
-        /* Accept a newly connecting Android client before forwarding bytes. */
-        tcp_bridge_poll_accept(be->env.bridge, be->env.fb);
+        /* A client joins only between chunks, so it never misses part of the stream. */
+        pthread_mutex_lock(&be->stream_lock);
+        bool was_blank = be->env.fb->blanked;
 
 #ifdef __ANDROID__
         /*
@@ -145,6 +149,8 @@ static void *ep1_reader_thread(void *arg)
         uint8_t prev_depth = be->proto.regs[DL165_REG_COLORDEPTH];
         if (!tcp_bridge_has_client(be->env.bridge) || (size_t)n <= 256U || is_huff_pkt) {
             dl165_proto_feed_bulk(&be->proto, buf, (size_t)n);
+        } else {
+            be->vram_stale = true; /* Only the client has these pixels. */
         }
         if (be->env.verbose &&
             (be->env.fb->width != prev_w || be->env.fb->height != prev_h ||
@@ -177,10 +183,53 @@ static void *ep1_reader_thread(void *arg)
 
         /* Forward the exact raw DisplayLink bytes to the Android bridge if attached. */
         tcp_bridge_send_all(be->env.bridge, buf, (size_t)n);
+        bool unblanked = was_blank && !be->env.fb->blanked;
+        pthread_mutex_unlock(&be->stream_lock);
+
+        if (unblanked) {
+            be->env.show_app(); /* The host turned the monitor back on. */
+        }
     }
 
     free(buf);
     fprintf(stderr, "[dl165d] EP1 bulk reader thread exiting.\n");
+    return NULL;
+}
+
+/*
+ * Hands the picture to each receiver app that connects.
+ *
+ * Until a client takes over, `proto` decodes everything and can be replayed.
+ * Afterwards only that client has the full picture, so if it goes away the next
+ * one can be served only by reconnecting USB, which makes the host start over.
+ */
+static void *accept_thread(void *arg)
+{
+    dl165_backend_t *be = (dl165_backend_t *)arg;
+    while (is_running(be)) {
+        tcp_bridge_drop_closed_client(be->env.bridge);
+
+        bool reconnect = false;
+        pthread_mutex_lock(&be->stream_lock);
+        if (be->proto.state == PARSE_WAIT_PREFIX &&
+            tcp_bridge_accept_dl165(be->env.bridge, &be->proto)) {
+            reconnect = be->vram_stale && be->configured;
+        }
+        pthread_mutex_unlock(&be->stream_lock);
+
+        if (reconnect && be->env.udc_file && be->env.udc_name) {
+            fprintf(stderr, "[dl165d] Reconnecting USB to get a complete picture\n");
+            ffs_unbind_udc(be->env.udc_file, be->env.udc_name);
+            struct timespec off = {0, 500 * 1000 * 1000};
+            nanosleep(&off, NULL);
+            if (is_running(be)) {
+                (void)ffs_write_sysfs(be->env.udc_file, be->env.udc_name);
+            }
+        }
+
+        struct timespec ts = {0, 50 * 1000 * 1000};
+        nanosleep(&ts, NULL);
+    }
     return NULL;
 }
 
@@ -192,6 +241,11 @@ static int dl165_start(daemon_backend_t *self)
         return -1;
     }
     be->ep1_started = true;
+    if (pthread_create(&be->accept_tid, NULL, accept_thread, be) != 0) {
+        perror("[dl165d] pthread_create");
+        return -1;
+    }
+    be->accept_started = true;
     return 0;
 }
 
@@ -267,24 +321,42 @@ static void dl165_on_setup(daemon_backend_t *self, const struct usb_ctrlrequest 
                                     reply, (size_t)got);
 }
 
-static void dl165_on_enable(daemon_backend_t *self)
+static void dl165_on_resume(daemon_backend_t *self)
 {
     dl165_backend_t *be = (dl165_backend_t *)self;
+    pthread_mutex_lock(&be->stream_lock);
+    be->configured = true;
     be->env.fb->blanked = false;
     daemon_shm_publish(be->env.shm, be->env.fb);
     tcp_bridge_send_blank(be->env.bridge, false);
+    pthread_mutex_unlock(&be->stream_lock);
+}
+
+/* A newly configured host sends its whole picture again. */
+static void dl165_on_enable(daemon_backend_t *self)
+{
+    ((dl165_backend_t *)self)->vram_stale = false;
+    dl165_on_resume(self);
 }
 
 static void dl165_on_disconnect(daemon_backend_t *self)
 {
     dl165_backend_t *be = (dl165_backend_t *)self;
+    pthread_mutex_lock(&be->stream_lock);
+    be->configured = false;
     daemon_shm_clear_and_blank(be->env.shm, be->env.fb);
     tcp_bridge_send_blank(be->env.bridge, true);
+    pthread_mutex_unlock(&be->stream_lock);
 }
 
 static void dl165_notify_shutdown(daemon_backend_t *self)
 {
-    (void)self;
+    /* Runs before the final UDC unbind, so accept_thread cannot bind it again. */
+    dl165_backend_t *be = (dl165_backend_t *)self;
+    if (be->accept_started) {
+        pthread_join(be->accept_tid, NULL);
+        be->accept_started = false;
+    }
 }
 
 static void dl165_stop_and_destroy(daemon_backend_t *self)
@@ -310,6 +382,7 @@ static void dl165_stop_and_destroy(daemon_backend_t *self)
             (unsigned long long)be->proto.total_pixels_written,
             (unsigned long long)be->proto.unknown_opcodes);
     pthread_mutex_destroy(&be->ep1_lock);
+    pthread_mutex_destroy(&be->stream_lock);
     free(be);
 }
 
@@ -317,6 +390,7 @@ static const daemon_backend_ops_t g_dl165_ops = {
     .start            = dl165_start,
     .on_setup         = dl165_on_setup,
     .on_enable        = dl165_on_enable,
+    .on_resume        = dl165_on_resume,
     .on_disconnect    = dl165_on_disconnect,
     .notify_shutdown  = dl165_notify_shutdown,
     .stop_and_destroy = dl165_stop_and_destroy,
@@ -332,6 +406,7 @@ daemon_backend_t *daemon_backend_dl165_create(const daemon_env_t *env)
     be->env = *env;
     be->ep1_fd = env->ep1_fd;
     pthread_mutex_init(&be->ep1_lock, NULL);
+    pthread_mutex_init(&be->stream_lock, NULL);
     dl165_proto_init(&be->proto, env->fb, env->width, env->height, 60);
     return &be->base;
 }

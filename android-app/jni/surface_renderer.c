@@ -50,6 +50,7 @@ static void rebuild_contrast_lut(surface_renderer_t *r, int percent)
 void surface_renderer_init(surface_renderer_t *r)
 {
     pthread_mutex_init(&r->lock, NULL);
+    pthread_mutex_init(&r->window_lock, NULL);
     r->window = NULL;
     r->cur_win_w = 0U;
     r->cur_win_h = 0U;
@@ -59,12 +60,12 @@ void surface_renderer_init(surface_renderer_t *r)
 
 void surface_renderer_set_window(surface_renderer_t *r, ANativeWindow *win)
 {
-    pthread_mutex_lock(&r->lock);
+    pthread_mutex_lock(&r->window_lock);
     ANativeWindow *old = r->window;
     r->window = win;
     r->cur_win_w = 0U;
     r->cur_win_h = 0U;
-    pthread_mutex_unlock(&r->lock);
+    pthread_mutex_unlock(&r->window_lock);
 
     if (old) {
         ANativeWindow_release(old);
@@ -108,7 +109,7 @@ bool surface_renderer_consume_redraw(surface_renderer_t *r)
  * `ANativeWindow_Buffer.stride` may be wider than `fb->width` for GPU row
  * alignment, so we copy row-by-row (`height` rows of `width * 2` bytes).
  */
-void surface_renderer_present(surface_renderer_t *r, const dl165_fb_t *fb, bool force_full)
+static void present_locked(surface_renderer_t *r, const dl165_fb_t *fb, bool force_full)
 {
     ANativeWindow *win = r->window;
     if (!win || !fb || fb->width == 0U || fb->height == 0U) {
@@ -194,6 +195,13 @@ void surface_renderer_present(surface_renderer_t *r, const dl165_fb_t *fb, bool 
     }
 
     ANativeWindow_unlockAndPost(win);
+}
+
+void surface_renderer_present(surface_renderer_t *r, const dl165_fb_t *fb, bool force_full)
+{
+    pthread_mutex_lock(&r->window_lock);
+    present_locked(r, fb, force_full);
+    pthread_mutex_unlock(&r->window_lock);
 }
 
 void surface_renderer_clear_and_blank(surface_renderer_t *r, dl165_fb_t *fb)

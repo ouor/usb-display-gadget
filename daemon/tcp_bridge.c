@@ -218,48 +218,121 @@ void tcp_bridge_send_gud_rect(tcp_bridge_t *br,
     pthread_mutex_unlock(&br->lock);
 }
 
-void tcp_bridge_poll_accept(tcp_bridge_t *br, const dl165_fb_t *fb)
+/* Caller must hold `br->lock`. Returns true if a client was accepted. */
+static bool accept_client_locked(tcp_bridge_t *br)
 {
-    pthread_mutex_lock(&br->lock);
     if (br->listen_fd < 0 || br->client_fd >= 0) {
-        pthread_mutex_unlock(&br->lock);
-        return;
+        return false;
     }
     int cfd = accept(br->listen_fd, NULL, NULL);
     if (cfd < 0) {
-        pthread_mutex_unlock(&br->lock);
-        return;
+        return false;
     }
     int one = 1;
     (void)setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
     int sndbuf = 4 * 1024 * 1024;
     (void)setsockopt(cfd, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf));
     br->client_fd = cfd;
-    fprintf(stderr, "[dl165d] TCP bridge client connected! Replaying mode %ux%u (%s)\n",
-            fb->width, fb->height, br->is_gud_mode ? "GUD" : "DL-165");
+    return true;
+}
 
-    if (br->is_gud_mode) {
+void tcp_bridge_poll_accept(tcp_bridge_t *br, const dl165_fb_t *fb)
+{
+    pthread_mutex_lock(&br->lock);
+    if (accept_client_locked(br)) {
+        fprintf(stderr, "[dl165d] TCP bridge client connected! Replaying mode %ux%u (GUD)\n",
+                fb->width, fb->height);
         tcp_bridge_send_gud_mode_locked(br, fb->width, fb->height);
         tcp_bridge_send_gud_blank_locked(br, fb->blanked);
-        pthread_mutex_unlock(&br->lock);
-        return;
     }
+    pthread_mutex_unlock(&br->lock);
+}
 
-    /* Send synthetic DisplayLink modeset registers so late-joining clients resize immediately. */
-    uint8_t mode_pkt[] = {
-        DL165_MSG_BULK, DL165_CMD_WRITEREG, DL165_REG_VIDREG_LOCK, 0xFF,
-        DL165_MSG_BULK, DL165_CMD_WRITEREG, DL165_REG_HPIXELS_HI,  (uint8_t)((fb->width  >> 8) & 0xFFU),
-        DL165_MSG_BULK, DL165_CMD_WRITEREG, DL165_REG_HPIXELS_LO,  (uint8_t)( fb->width        & 0xFFU),
-        DL165_MSG_BULK, DL165_CMD_WRITEREG, DL165_REG_VPIXELS_HI,  (uint8_t)((fb->height >> 8) & 0xFFU),
-        DL165_MSG_BULK, DL165_CMD_WRITEREG, DL165_REG_VPIXELS_LO,  (uint8_t)( fb->height       & 0xFFU),
-        DL165_MSG_BULK, DL165_CMD_WRITEREG, DL165_REG_BLANKMODE,   (uint8_t)(fb->blanked ? 1 : 0),
-        DL165_MSG_BULK, DL165_CMD_WRITEREG, DL165_REG_VIDREG_LOCK, 0x00,
+/* Send `vram` as raw pixel writes, skipping blocks that are still zero. */
+static void send_vram_locked(tcp_bridge_t *br, const uint8_t *vram)
+{
+    enum { BLOCK = 512, PKT = 6 + BLOCK };
+    static const uint8_t zero[BLOCK];
+    uint8_t out[PKT * 64];
+    size_t used = 0U;
+
+    for (uint32_t addr = 0U; addr < DL165_VRAM_SIZE; addr += BLOCK) {
+        const uint8_t *src = &vram[addr];
+        if (memcmp(src, zero, BLOCK) == 0) {
+            continue;
+        }
+        uint8_t *p = &out[used];
+        p[0] = DL165_MSG_BULK;
+        p[1] = DL165_CMD_WRITERAW16;
+        p[2] = (uint8_t)(addr >> 16);
+        p[3] = (uint8_t)(addr >> 8);
+        p[4] = (uint8_t)addr;
+        p[5] = 0U; /* 256 pixels */
+        for (size_t i = 0U; i < BLOCK; i += 2U) { /* VRAM is little-endian, the wire is not */
+            p[6U + i] = src[i + 1U];
+            p[7U + i] = src[i];
+        }
+        used += PKT;
+        if (used == sizeof(out)) {
+            tcp_bridge_send_all_locked(br, out, used);
+            used = 0U;
+        }
+    }
+    tcp_bridge_send_all_locked(br, out, used);
+}
+
+bool tcp_bridge_accept_dl165(tcp_bridge_t *br, const dl165_proto_t *proto)
+{
+    pthread_mutex_lock(&br->lock);
+    if (!accept_client_locked(br)) {
+        pthread_mutex_unlock(&br->lock);
+        return false;
+    }
+    const dl165_fb_t *fb = proto->fb;
+    fprintf(stderr, "[dl165d] TCP bridge client connected! Replaying %ux%u (DL-165)\n",
+            fb->width, fb->height);
+
+#define REG(r, v) DL165_MSG_BULK, DL165_CMD_WRITEREG, (r), (uint8_t)((v) & 0xFFU)
+    const uint8_t mode_pkt[] = {
+        REG(DL165_REG_VIDREG_LOCK, 0xFFU),
+        REG(DL165_REG_HPIXELS_HI, fb->width >> 8),
+        REG(DL165_REG_HPIXELS_LO, fb->width),
+        REG(DL165_REG_VPIXELS_HI, fb->height >> 8),
+        REG(DL165_REG_VPIXELS_LO, fb->height),
+        REG(DL165_REG_BLANKMODE, 1U),
+        REG(DL165_REG_STRIDE16_ADDR2, proto->stride16_bytes >> 16),
+        REG(DL165_REG_STRIDE16_ADDR1, proto->stride16_bytes >> 8),
+        REG(DL165_REG_STRIDE16_ADDR0, proto->stride16_bytes),
+        REG(DL165_REG_BASE16_ADDR2, proto->base16_addr >> 16),
+        REG(DL165_REG_BASE16_ADDR1, proto->base16_addr >> 8),
+        REG(DL165_REG_BASE16_ADDR0, proto->base16_addr),
+        REG(DL165_REG_VIDREG_LOCK, 0U),
     };
+    /* Unblanking last makes the client show the replayed picture in one step. */
+    const uint8_t blank_pkt[] = { REG(DL165_REG_BLANKMODE, fb->blanked ? 1U : 0U) };
+#undef REG
+
     tcp_bridge_send_all_locked(br, mode_pkt, sizeof(mode_pkt));
-    if (br->huff_pkt_len > 0U) {
-        fprintf(stderr, "[dl165d] Replaying cached Huffman table (%zu bytes)\n",
-                br->huff_pkt_len);
-        tcp_bridge_send_all_locked(br, br->huff_pkt, br->huff_pkt_len);
+    tcp_bridge_send_all_locked(br, br->huff_pkt, br->huff_pkt_len);
+    if (proto->vram) {
+        send_vram_locked(br, proto->vram);
+    }
+    tcp_bridge_send_all_locked(br, blank_pkt, sizeof(blank_pkt));
+    pthread_mutex_unlock(&br->lock);
+    return true;
+}
+
+void tcp_bridge_drop_closed_client(tcp_bridge_t *br)
+{
+    pthread_mutex_lock(&br->lock);
+    char c;
+    if (br->client_fd >= 0) {
+        ssize_t n = recv(br->client_fd, &c, 1, MSG_PEEK | MSG_DONTWAIT);
+        if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
+            fprintf(stderr, "[dl165d] TCP bridge client closed\n");
+            close(br->client_fd);
+            br->client_fd = -1;
+        }
     }
     pthread_mutex_unlock(&br->lock);
 }
